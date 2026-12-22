@@ -1,6 +1,8 @@
 """Рейс: локальная диспетчерская веб-система для учебной практики."""
 
 import argparse
+from contextvars import ContextVar
+current_role = ContextVar("role", default="dispatcher")
 import hashlib
 import hmac
 import os
@@ -42,6 +44,15 @@ CREATE TABLE IF NOT EXISTS trips (
  cargo_kg INTEGER NOT NULL CHECK (cargo_kg > 0),
  status TEXT NOT NULL CHECK (status IN ('planned','active','done','cancelled')),
  notes TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS requests (
+ id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES clients(id),
+ origin TEXT NOT NULL, destination TEXT NOT NULL, cargo_kg INTEGER NOT NULL,
+ departure TEXT NOT NULL, trip_id INTEGER UNIQUE REFERENCES trips(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+ id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+ created TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_trips_departure ON trips(departure);
 CREATE INDEX IF NOT EXISTS idx_trips_client ON trips(client_id);
@@ -123,16 +134,18 @@ def verify_password(password, stored):
 
 def setup(path, demo=True):
     """Создать учебную БД; демо-данные записываются только один раз."""
-    new = not Path(path).exists()
+    new = not Path(path).exists() or Path(path).stat().st_size == 0
     with connect(path) as db:
         db.executescript(SCHEMA)
         if not new:
+            upgrade(db, demo)
             return
         db.execute(
             "INSERT INTO users(username,password_hash) VALUES (?,?)",
             (DEMO_USER, password_hash(DEMO_PASSWORD)),
         )
         if not demo:
+            upgrade(db, False)
             return
         db.executemany(
             "INSERT INTO clients(name,phone) VALUES (?,?)",
@@ -248,6 +261,9 @@ def setup(path, demo=True):
                 ),
             ],
         )
+
+
+        upgrade(db, demo)
 
 
 def e(value):
@@ -450,6 +466,13 @@ def shell(title, main, token, active=""):
         ("drivers", "/cards?kind=drivers", "Водители"),
         ("vehicles", "/cards?kind=vehicles", "Транспорт"),
     ]
+    role = current_role.get()
+    if role in ("client", "driver"):
+        navs = [("home", "/", "Мои рейсы")]
+    if role != "driver":
+        navs.append(("requests", "/requests", "Заявки"))
+    if role == "admin":
+        navs.append(("admin", "/admin", "Пользователи"))
     nav = "".join(
         f'<a href="{url}" {"class=selected aria-current=page" if key == active else ""}>{label}</a>'
         for key, url, label in navs
@@ -461,14 +484,14 @@ def shell(title, main, token, active=""):
       <p class="side-label">Рабочая область</p><nav aria-label="Основная навигация">{nav}</nav>
       <div class="side-bottom"><span class="dot"></span> Локальная учётная система
         <p>Учебная практика · УП.02.01</p></div></aside>
-      <div class="workspace"><header class="top"><span><span class="dot"></span> Диспетчерский центр</span>
-      <form method="post" action="/logout">{csrf(token)}<span class="username">Диспетчер</span>
+      <div class="workspace"><header class="top"><span><span class="dot"></span> {ROLES[role]}</span>
+      <form method="post" action="/logout">{csrf(token)}<span class="username">{role}</span>
       <button class="outline small" type="submit">Выйти</button></form></header>
       <main>{main}</main><footer>Рейс · Учебный проект. Демонстрационные данные вымышлены.</footer></div></body>""",
     )
 
 
-def login(token, error="", name=""):
+def login(token, error="", name="", accounts=()):
     return document(
         "Вход",
         f"""<body class="login"><main class="login-wrap">
@@ -477,12 +500,12 @@ def login(token, error="", name=""):
       <h1>Управление<br>перевозками</h1>
       <p>Планирование рейсов, транспорт и водители в одном месте.</p></div>
       <div class="cover-foot">Учебная система <span>УП.02.01</span></div></section>
-      <section class="login-content"><div><p class="eyebrow">Диспетчерская</p><h2>Вход в систему</h2>
+      <section class="login-content"><div><p class="eyebrow">Перевозки</p><h2>Вход в систему</h2>
       <p>Введите логин и пароль.</p>{alerts([error] if error else [])}
       <form method="post" action="/login">{csrf(token)}
       {field("username", "Логин", name, extra='autocomplete="username" required')}
       {field("password", "Пароль", kind="password", extra='autocomplete="current-password" required')}
-      {button("Войти в систему")}</form><div class="hint">Демо-доступ: <code>dispatcher</code> / <code>reis-demo</code></div></div></section>
+      {button("Войти в систему")}</form>{demo_panel(token, accounts)}</div></section>
       </main></body>""",
     )
 
@@ -573,6 +596,9 @@ def trip_form(db, token, record=None, trip_id=None, errors=()):
     r = record or {}
     name = f"Рейс Р-{trip_id:04d}" if trip_id else "Новый рейс"
     fields = ""
+    if r.get("request_id") and not trip_id:
+        fields = f'<input type="hidden" name="request_id" value="{e(r["request_id"])}">'
+        name = f'Назначение по заявке № {e(r["request_id"])}'
     if trip_id:
         fields = f'<input type="hidden" name="id" value="{trip_id}">'
     options = []
@@ -710,10 +736,143 @@ def print_sheet(trip):
     )
 
 
+ROLES = {"admin": "Администратор", "dispatcher": "Диспетчер",
+         "driver": "Водитель", "client": "Клиент"}
+
+
+def upgrade(db, demo):
+    if "role" not in {r[1] for r in db.execute("PRAGMA table_info(users)")}:
+        db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'dispatcher'")
+        db.execute("ALTER TABLE users ADD COLUMN client_id INTEGER REFERENCES clients(id)")
+        db.execute("ALTER TABLE users ADD COLUMN driver_id INTEGER REFERENCES drivers(id)")
+        db.execute("ALTER TABLE users ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+    if demo:
+        for role in ("admin", "client", "driver"):
+            if db.execute("SELECT 1 FROM users WHERE username=?", (role,)).fetchone():
+                continue
+            if role != "admin" and not db.execute(
+                f"SELECT 1 FROM {role}s WHERE id=1"
+            ).fetchone():
+                continue
+            db.execute("INSERT INTO users(username,password_hash,role,client_id,driver_id) VALUES(?,?,?,?,?)",
+                       (role, password_hash(DEMO_PASSWORD), role,
+                        1 if role == "client" else None, 1 if role == "driver" else None))
+
+
+def demo_panel(token, accounts):
+    if not accounts:
+        return ""
+    tiles = ""
+    for user in accounts:
+        name = user["username"]
+        if name in ROLES and user["role"] == name:
+            tiles += f"""<form method="post" action="/login">{csrf(token)}
+            <input type="hidden" name="password" value="{DEMO_PASSWORD}">
+            <button name="username" value="{name}"><span>{ROLES[name]}<small>{name}</small></span>↗</button></form>"""
+    return f"""<div class="demo"><strong>Демо · вход в один клик</strong>
+    <p>Общий пароль <code>{DEMO_PASSWORD}</code></p><div class="tiles">{tiles}</div></div>"""
+
+
+def log_event(db, actor, action):
+    db.execute("INSERT INTO events(actor,action) VALUES(?,?)", (actor, action))
+
+
+def action_form(token, path, idx, label, value=""):
+    return f"""<form method="post" action="{path}">{csrf(token)}
+    <input type="hidden" name="id" value="{idx}">
+    <button class="small" name="expected" value="{value}">{label}</button></form>"""
+
+
+def administration(db, token):
+    main = title_block("Администрирование", "Пользователи", "Блокировка закрывает доступ ко всем разделам.")
+    for u in db.execute("SELECT * FROM users ORDER BY id"):
+        control = "Текущий профиль" if u["role"] == "admin" else action_form(
+            token, "/access", u["id"], "Заблокировать" if u["enabled"] else "Разблокировать", u["enabled"])
+        main += f"""<article class="panel item"><div><b>{e(u['username'])}</b>
+        <small>{ROLES[u['role']]} · {'Активен' if u['enabled'] else 'Заблокирован'}</small></div>{control}</article>"""
+    main += "<h2>Последние действия</h2>"
+    for row in db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 50"):
+        main += f"""<div class="item"><span>{e(row['action'])}</span>
+        <small>{e(row['actor'])} · {row['created']}</small></div>"""
+    return shell("Пользователи", main, token, "admin")
+
+
+def requests_page(db, token, client=None, errors=(), data=None):
+    data = data or {}
+    main = title_block("Заявки", "Заявки на перевозку", "После назначения транспорта заявка становится рейсом.")
+    if client:
+        fields = "".join(field(k, label, data.get(k, ""), kind, "required maxlength=100")
+                         for k, label, kind in [("origin","Откуда","text"), ("destination","Куда","text"),
+                                                ("cargo_kg","Вес груза, кг","number"), ("departure","Желаемая отправка","datetime-local")])
+        main += f"""<section class="panel form-panel">{alerts(errors)}<form method="post" action="/request">
+        {csrf(token)}<div class="form-grid">{fields}</div>{button('Отправить заявку')}</form></section>"""
+    rows = db.execute("""SELECT r.*, c.name FROM requests r JOIN clients c ON c.id=r.client_id
+                         WHERE (? IS NULL OR r.client_id=?) ORDER BY r.id DESC""", (client, client)).fetchall()
+    if not rows:
+        main += '<div class="panel empty">Заявок пока нет</div>'
+    for r in rows:
+        control = "Ожидает диспетчера"
+        if r["trip_id"]:
+            control = f"Рейс Р-{r['trip_id']:04d}"
+        elif not client:
+            control = f'<a class="btn" href="/assign?id={r["id"]}">Назначить рейс</a>'
+        main += f"""<article class="panel item"><div><small>Заявка № {r['id']} · {e(r['name'])}</small>
+        <b>{e(r['origin'])} → {e(r['destination'])}</b>
+        <small>{dt(r['departure'])} · {number(r['cargo_kg'],'кг')}</small></div>{control}</article>"""
+    return shell("Заявки", main, token, "requests")
+
+
+def personal(db, token, user):
+    driver = user["role"] == "driver"
+    key = "driver_id" if driver else "client_id"
+    title = "Мои рейсы" if driver else "Мои перевозки"
+    who = db.execute("SELECT name FROM " + ("drivers" if driver else "clients") + " WHERE id=?", (user[key],)).fetchone()
+    main = title_block(ROLES[user['role']], title, e(who[0]), "" if driver else
+                       '<a class="btn" href="/requests">Новая заявка</a>')
+    rows = db.execute(TRIP_SELECT + f""" WHERE t.{key}=? ORDER BY CASE t.status
+                      WHEN 'active' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END,t.departure DESC""", (user[key],)).fetchall()
+    if not rows:
+        main += '<div class="panel empty">Назначенных рейсов пока нет</div>'
+    for r in rows:
+        controls = ""
+        if driver:
+            controls = f'<a href="/print?id={r["id"]}">Маршрутный лист</a>'
+            if r["status"] in ("planned", "active"):
+                controls += action_form(token, "/advance", r["id"],
+                    "Начать рейс" if r["status"] == "planned" else "Завершить рейс", r["status"])
+        main += f"""<article class="panel journey"><div class="item"><b>Р-{r['id']:04d}</b>{badge(r['status'])}</div>
+        <h2>{e(r['origin'])} → {e(r['destination'])}</h2>
+        <p>{dt(r['departure'])} — {dt(r['arrival'])} · {number(r['distance_km'],'км')} · {number(r['cargo_kg'],'кг')}</p>
+        <div class="item"><span>{e(r['model'])} · {e(r['plate'])}<small>{e(r['client'] if driver else r['driver'])}</small></span>{controls}</div></article>"""
+    return shell(title, main, token, "home")
+
+
+def submit_request(db, token, user, data):
+    errors = []
+    a = required(data,"origin","Откуда",errors)
+    b = required(data,"destination","Куда",errors)
+    weight = positive(data,"cargo_kg","Вес груза",errors)
+    when = data.get("departure","")
+    if a.casefold() == b.casefold():
+        errors.append("Укажите разные города.")
+    try:
+        if datetime.strptime(when,"%Y-%m-%dT%H:%M") <= datetime.now():
+            errors.append("Выберите время в будущем.")
+    except ValueError:
+        errors.append("Проверьте время отправки.")
+    if errors:
+        return requests_page(db,token,user["client_id"],errors,data)
+    result = db.execute("INSERT INTO requests(client_id,origin,destination,cargo_kg,departure) VALUES(?,?,?,?,?)",
+                        (user["client_id"],a,b,weight,when))
+    log_event(db,user["username"],f"Создана заявка № {result.lastrowid}")
+
+
+
 class RejsServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address, db_path):
+    def __init__(self, address, db_path, demo=True):
+        self.demo = demo
         self.db_path = db_path
         self.sessions = {}
         self.login_nonces = {}
@@ -762,8 +921,12 @@ class Handler(BaseHTTPRequestHandler):
             if x < now:
                 self.server.login_nonces.pop(k, None)
         self.server.login_nonces[token] = now + 900
+        accounts = []
+        if self.server.demo:
+            with connect(self.server.db_path) as db:
+                accounts = db.execute("SELECT username,role FROM users WHERE enabled=1 ORDER BY id").fetchall()
         self.send(
-            login(token, error, name),
+            login(token, error, name, accounts),
             status,
             {
                 "Set-Cookie": f"reis_login_{self.server.server_port}_{token}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=900"
@@ -801,6 +964,15 @@ class Handler(BaseHTTPRequestHandler):
             404,
         )
 
+    def denied(self, status=403, msg="Недостаточно прав для этого действия."):
+        return self.send(document("Доступ", f'<body><main><h2>{msg}</h2><a href="/">Вернуться в кабинет</a></main></body>'), status)
+
+    def account(self, db, user):
+        row = db.execute("SELECT * FROM users WHERE username=? AND enabled=1", (user,)).fetchone()
+        if row and row["role"] in ROLES:
+            current_role.set(row["role"])
+            return row
+
     def do_GET(self):
         page = urlsplit(self.path)
         q = {k: v[0] for k, v in parse_qs(page.query, keep_blank_values=True).items()}
@@ -814,6 +986,32 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             return self.redir("/login")
         with connect(self.server.db_path) as db:
+            u = self.account(db, user)
+            if not u:
+                self.server.sessions.pop(token, None)
+                return self.redir("/login")
+            role = u["role"]
+            if (role == "client" and not u["client_id"]) or (role == "driver" and not u["driver_id"]):
+                return self.denied()
+            if page.path == "/requests" and role != "driver":
+                return self.send(requests_page(db, token, u["client_id"]))
+            if role in ("client", "driver"):
+                if page.path == "/":
+                    return self.send(personal(db, token, u))
+                if role == "driver" and page.path == "/print":
+                    trip = db.execute(TRIP_SELECT + " WHERE t.id=? AND t.driver_id=?",
+                                      (parse_id(q.get("id","")), u["driver_id"])).fetchone()
+                    if trip:
+                        return self.send(print_sheet(trip))
+                return self.denied()
+            if page.path == "/admin":
+                return self.send(administration(db, token)) if role == "admin" else self.denied()
+            if page.path == "/assign":
+                row = db.execute("SELECT * FROM requests WHERE id=? AND trip_id IS NULL",
+                                 (parse_id(q.get("id","")),)).fetchone()
+                if not row:
+                    return self.denied(409, "Заявка уже обработана или не найдена.")
+                return self.send(trip_form(db, token, dict(row, request_id=row["id"])))
             if page.path == "/":
                 return self.send(dashboard(db, token))
             if page.path == "/trips":
@@ -884,6 +1082,42 @@ class Handler(BaseHTTPRequestHandler):
         with connect(self.server.db_path) as db:
             # Проверяем занятость и сохраняем рейс в одной транзакции, чтобы избежать двойного назначения.
             db.execute("BEGIN IMMEDIATE")
+            u = self.account(db, user)
+            if not u:
+                return self.denied()
+            role = u["role"]
+            if role == "client" and u["client_id"] and page == "/request":
+                error = submit_request(db, token, u, data)
+                if error:
+                    return self.send(error, 422)
+                db.commit()
+                return self.redir("/requests")
+            if role == "driver" and page == "/advance":
+                old = data.get("expected")
+                new = {"planned":"active", "active":"done"}.get(old)
+                if not new or not db.execute("UPDATE trips SET status=? WHERE id=? AND driver_id=? AND status=?",
+                                             (new, idx, u["driver_id"], old)).rowcount:
+                    return self.denied(409,"Рейс недоступен или его статус уже изменился.")
+                log_event(db,user,f"Рейс Р-{idx:04d} · {STATUS[new]}")
+                db.commit()
+                return self.redir("/")
+            if role not in ("admin","dispatcher"):
+                return self.denied()
+            if page == "/access":
+                if role != "admin":
+                    return self.denied()
+                target = db.execute("SELECT * FROM users WHERE id=? AND role!='admin' AND enabled=?",
+                                    (idx,data.get("expected",""))).fetchone()
+                if not target:
+                    return self.denied(409,"Обновите список пользователей.")
+                db.execute("UPDATE users SET enabled=1-enabled WHERE id=?", (idx,))
+                for key, session in list(self.server.sessions.items()):
+                    if session[0] == target["username"]:
+                        self.server.sessions.pop(key, None)
+                action = "Блокировка" if target["enabled"] else "Разблокировка"
+                log_event(db, user, action + " · " + target["username"])
+                db.commit()
+                return self.redir("/admin")
             if page in {"/trips/save", "/trips/delete"}:
                 return self.write_trip(db, token, page, data, idx)
             if page in {"/cards/save", "/cards/delete"} and data.get("kind") in CARDS:
@@ -907,7 +1141,7 @@ class Handler(BaseHTTPRequestHandler):
             ).fetchone()
         password = data.get("password", "")
         if (
-            not row
+            not row or not row["enabled"]
             or len(password) > 256
             or not verify_password(password, row["password_hash"])
         ):
@@ -915,7 +1149,7 @@ class Handler(BaseHTTPRequestHandler):
         token = secrets.token_urlsafe(32)
         self.server.sessions[token] = (username, time.monotonic() + SESSION_TTL)
         return self.redir(
-            "/",
+            "/admin" if row["role"] == "admin" else "/",
             {
                 "Set-Cookie": f"reis_session_{self.server.server_port}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"
             },
@@ -943,9 +1177,17 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                     422,
                 )
+            log_event(db, current_role.get(), f"Удалён рейс Р-{idx:04d}")
             db.execute("DELETE FROM trips WHERE id=?", (idx,))
             db.commit()
             return self.redir("/trips?" + urlencode({"m": "Рейс удалён."}))
+        request_id = parse_id(data.get("request_id", ""))
+        if data.get("request_id"):
+            req = db.execute("SELECT * FROM requests WHERE id=? AND trip_id IS NULL", (request_id,)).fetchone()
+            if idx or not req:
+                return self.denied(409,"Заявка уже обработана или не найдена.")
+            if str(req["client_id"]) != data.get("client_id"):
+                return self.send(trip_form(db, token, data, errors=["Нельзя менять клиента заявки."]),422)
         clean, errs = validate_trip(db, data, idx)
         if errs:
             return self.send(trip_form(db, token, data, idx, errs), 422)
@@ -966,6 +1208,10 @@ class Handler(BaseHTTPRequestHandler):
                 + ")",
                 vals,
             )
+            idx = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+            if request_id:
+                db.execute("UPDATE requests SET trip_id=? WHERE id=?", (idx, request_id))
+        log_event(db, current_role.get(), f"Сохранён рейс Р-{idx:04d} · {STATUS[clean['status']]}")
         db.commit()
         return self.redir("/trips?" + urlencode({"m": "Рейс сохранён."}))
 
@@ -1004,7 +1250,7 @@ class Handler(BaseHTTPRequestHandler):
                         idx,
                         dict(row),
                         [
-                            "Запись используется в рейсе. Сначала переназначьте её в связанных рейсах."
+                            "Запись используется в рейсе, заявке или профиле. Удаление невозможно."
                         ],
                     ),
                     409,
@@ -1059,6 +1305,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Рейс — локальная диспетчерская система"
     )
+    parser.add_argument("--open-browser", action="store_true", help="Открыть страницу входа")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--db", type=Path, default=ROOT / "reis.sqlite3")
     parser.add_argument(
@@ -1066,8 +1313,11 @@ def main():
     )
     args = parser.parse_args()
     setup(args.db, not args.no_demo)
-    with RejsServer(("127.0.0.1", args.port), args.db) as server:
+    with RejsServer(("127.0.0.1", args.port), args.db, not args.no_demo) as server:
         print(f"Рейс · http://127.0.0.1:{server.server_port}", flush=True)
+        if args.open_browser:
+            import webbrowser
+            webbrowser.open(f"http://127.0.0.1:{server.server_port}/login")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

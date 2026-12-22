@@ -131,6 +131,64 @@ class HTTP(unittest.TestCase):
         self.assertEqual(status, 200)
         return self.token(body)
 
+    def sign_in_as(self, name):
+        self.opener = build_opener(HTTPCookieProcessor(CookieJar()))
+        token = self.token(self.request("/login")[1])
+        code, body, _ = self.request("/login", {"username":name, "password":DEMO_PASSWORD, "csrf":token})
+        self.assertEqual(code, 200)
+        return self.token(body)
+
+    def test_scoped_access(self):
+        for role in ("client", "driver"):
+            token = self.sign_in_as(role)
+            self.assertNotIn("Р-0002", self.request("/")[1])
+            for path in ("/admin", "/trips", "/trips/edit?id=2", "/print?id=2", "/cards?kind=drivers"):
+                self.assertEqual(self.request(path)[0], 403)
+            self.assertEqual(self.request("/trips/save", example(csrf=token))[0], 403)
+            self.assertEqual(self.request("/access", {"csrf":token, "id":"1"})[0], 403)
+        self.assertEqual(self.request("/advance", {"csrf":token, "id":"2", "expected":"active"})[0],409)
+        self.assertEqual(self.request("/print?id=1")[0],200)
+
+    def test_delivery(self):
+        token = self.sign_in_as("client")
+        data = example(csrf=token, departure="2099-12-20T08:30", arrival="2099-12-20T16:00")
+        self.assertEqual(self.request("/request", dict(data,cargo_kg="0"))[0],422)
+        self.assertIn("Ожидает", self.request("/request", data)[1])
+        data.update(csrf=self.sign_in_as("dispatcher"), request_id="1")
+        self.assertIn('name="request_id"',self.request("/assign?id=1")[1])
+        self.assertEqual(self.request("/trips/save",data)[0],200)
+        self.assertEqual(self.request("/trips/save",data)[0],409)
+        token = self.sign_in_as("driver")
+        for state in ("planned", "active"):
+            params = {"csrf":token, "id":"7", "expected":state}
+            self.assertEqual(self.request("/advance",params)[0],200)
+            self.assertEqual(self.request("/advance",params)[0],409)
+        self.sign_in_as("client")
+        self.assertIn("Р-0007", self.request("/requests")[1])
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT status FROM trips WHERE id=7").fetchone()[0],"done")
+        self.sign_in_as("admin")
+        self.assertIn("Р-0007 · Выполнен",self.request("/admin")[1])
+
+    def test_access_revocation(self):
+        self.sign_in_as("driver")
+        other = self.opener
+        token = self.sign_in_as("admin")
+        with connect(self.path) as db:
+            idx = str(db.execute("SELECT id FROM users WHERE username='driver'").fetchone()[0])
+        for state in ("1","0"):
+            self.assertEqual(self.request("/access",{"id":idx,"csrf":token,"expected":state})[0],200)
+        self.opener = other
+        self.assertTrue(self.request("/")[2].endswith("/login"))
+        self.sign_in_as("driver")
+
+    def test_restart(self):
+        setup(self.path)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM users").fetchone()[0],4)
+            self.assertEqual(db.execute("SELECT count(*) FROM trips").fetchone()[0],6)
+
+
     def test_two_login_tabs(self):
         token = self.token(self.request("/login")[1])
         self.request("/login")

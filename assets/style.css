@@ -925,3 +925,25 @@ textarea {
     }
 
 }
+
+.demo {margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}
+.demo p {color:var(--sub);margin:3px 0 12px}
+.demo code {color:var(--green-ink);font-weight:bold}
+.tiles {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tiles form,.tiles button {margin:0;min-width:0}
+.tiles button {background:#f1f7f5;color:var(--ink);border:1px solid #d5e6df;display:flex;justify-content:space-between;text-align:left;padding:10px;font-size:13px;gap:3px}
+.tiles button:hover,.tiles button:focus-visible {background:var(--green);color:var(--ink)}
+.item {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 20px;overflow-wrap:anywhere}
+.item.panel,.journey {margin:12px 0}
+.item small,.tiles small {display:block;color:var(--sub);font-weight:400;font-size:12px}
+.journey {padding:2px 20px 4px;overflow-wrap:anywhere}
+.journey .item {padding:14px 0}
+.journey h2 {margin:0}
+.journey p {color:var(--sub);border-bottom:1px solid var(--line);padding-bottom:16px;margin:6px 0 0}
+@media(max-width:420px) {
+    .tiles {grid-template-columns:1fr}
+    .tiles small {display:inline;margin-left:10px}
+    .item {padding:12px}
+    .journey {padding:0 12px}
+}
+
