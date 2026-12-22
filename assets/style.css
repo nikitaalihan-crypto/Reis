@@ -966,3 +966,46 @@ textarea {
     .workspace>footer {padding-bottom:calc(18px + env(safe-area-inset-bottom))}
 }
 
+
+.theme-switch,.login-content .theme-switch {width:36px;height:36px;min-height:36px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--white);color:var(--sub);font-size:20px;margin:0}
+.login-content .theme-switch {float:right}
+.theme-switch:hover {background:var(--slate);color:var(--ink)}
+.decision {display:grid;gap:8px;max-width:100%;justify-items:start}
+.decision summary {cursor:pointer;font-weight:600;line-height:2.4;color:#944755}
+.decision details {width:min(310px,100%);max-width:100%}
+.decision p {margin:4px 0 12px;color:var(--sub)}
+.decision .closed {color:#924450}
+@media screen {
+    :root {--paper:#e1e7e6;--white:#f1f4f2;--green:#a4cbb9;--line:#cbd6d3}
+    .login,.print-page {background:var(--paper)}
+    .login-wrap,.panel,.tile,.top,input,select,textarea,.sheet {background:var(--white)}
+    button:hover,.btn:hover {background:#94bdab}
+    .qr {background:#fff;margin:12px auto;width:fit-content;border-radius:12px}
+    .qr svg {display:block}
+    :root:not([data-theme=light]) {
+        color-scheme:dark;--paper:#171d22;--white:#232c33;--nav:#1c252c;--line:#36434c;
+        --green:#9dc8b6;--green-ink:#a0cebc;--slate:#303f50;--ink:#dce4e7;--sub:#aab8bf
+    }
+    :root:not([data-theme=light]) {
+        & a:not(.brand,.btn,.sidebar a),& .eyebrow {color:var(--green-ink)}
+        & .top,& .tile>span,& .stats,& td small,& th,& .sheet dt,& input::placeholder {color:var(--sub)}
+        & .stats b,& td,& .badge,& .tiles button {color:var(--ink)}
+        & th,& .badge.done,& .tiles button,& .outline:hover {background:#2c3841}
+        & input,& select,& textarea {background:#1b232a}
+        & input,& select,& textarea,& .outline,& .tiles button {border-color:#41505b}
+        & .tiles button:hover,& .tiles button:focus-visible {background:#354a47}
+        & .badge.active,& .notice,& .sheet-route {background:#273e39;color:#abd4bf;border-color:#41655c}
+        & .badge.cancelled,& .alerts,& .danger {background:#422f37;color:#f2b7bd;border-color:#714c55}
+        & .danger:hover {background:#593943}
+        & .decision summary,& .closed,& #sync[data-live=no] {color:#ecabb1}
+        & .brand,& .login-cover {color:var(--ink)}
+    }
+}
+@media(max-width:620px){
+    .decision,.decision details {width:100%;min-width:0}
+    .top {padding-inline:8px}
+    .top form {gap:4px}
+    .top .theme-switch {width:30px;height:30px;min-height:30px}
+    #sync {max-width:60px;font-size:10px}
+}
+

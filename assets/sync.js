@@ -27,7 +27,7 @@ if(state){
                 return;
             }
             const changed=safe&&doc.querySelector('main').innerHTML!==original;
-            if(changed&&!dirty&&!leaving&&!document.activeElement?.matches('input,textarea,select')){
+            if(changed&&!document.querySelector("details[open]")&&!dirty&&!leaving&&!document.activeElement?.matches('input,textarea,select')){
                 location.replace(location.href);return;
             }
             state.textContent=changed?'Есть изменения':'На связи';
@@ -40,3 +40,9 @@ if(state){
     window.addEventListener('pageshow',()=>{leaving=false;check()});
     window.addEventListener('online',check);
 }
+
+document.querySelectorAll('.theme-switch').forEach(button=>button.onclick=()=>{
+    const root=document.documentElement;
+    root.dataset.theme=root.dataset.theme==='light'?'dark':'light';
+    try{localStorage.reisTheme=root.dataset.theme}catch{}
+});

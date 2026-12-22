@@ -210,6 +210,48 @@ class HTTP(unittest.TestCase):
             self.assertEqual(db.execute("SELECT status FROM trips WHERE id=1").fetchone()[0],"done")
 
 
+    def make_request(self):
+        token = self.sign_in_as("client")
+        self.request("/request", example(csrf=token, departure="2099-12-20T08:30"))
+        return {"id":"1","csrf":token,"expected":"0","confirm":"yes"}
+
+    def test_cancel_pending(self):
+        data = self.make_request()
+        self.assertIn("Отменена клиентом", self.request("/request/close",data)[1])
+        self.assertEqual(self.request("/request/close",data)[0],409)
+        token = self.sign_in_as("dispatcher")
+        self.assertEqual(self.request("/assign?id=1")[0],409)
+        self.assertEqual(self.request("/trips/save",example(csrf=token,request_id="1"))[0],409)
+
+    def test_dispatcher_reject(self):
+        data = self.make_request()
+        data["csrf"] = self.sign_in_as("driver")
+        self.assertEqual(self.request("/request/close",data)[0],403)
+        data["csrf"] = self.sign_in_as("dispatcher")
+        self.assertEqual(self.request("/request/close",data)[0],422)
+        self.assertIn("Отклонена",self.request("/request/close",dict(data,reason="Нет <машин>"))[1])
+        self.sign_in_as("client")
+        self.assertIn("Нет &lt;машин&gt;",self.request("/requests")[1])
+
+    def test_cancel_assigned(self):
+        data = self.make_request()
+        with connect(self.path) as db:
+            db.execute("UPDATE requests SET client_id=2")
+        self.assertEqual(self.request("/request/close",data)[0],403)
+        with connect(self.path) as db:
+            db.execute("UPDATE requests SET client_id=1,trip_id=1")
+        self.assertEqual(self.request("/request/close",data)[0],409)
+        data["expected"]="1"
+        self.assertEqual(self.request("/request/close",data)[0],409)
+        with connect(self.path) as db:
+            db.execute("UPDATE trips SET status='planned' WHERE id=1")
+        self.assertEqual(self.request("/request/close",data)[0],200)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT status FROM trips WHERE id=1").fetchone()[0],"cancelled")
+        token=self.sign_in_as("dispatcher")
+        self.assertEqual(self.request("/trips/save",example(csrf=token,id="1"))[0],409)
+
+
     def test_two_login_tabs(self):
         token = self.token(self.request("/login")[1])
         self.request("/login")

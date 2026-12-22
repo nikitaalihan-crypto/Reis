@@ -454,7 +454,7 @@ def document(title, body):
     return (
         '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><meta name="theme-color" content="#172738"><meta name="apple-mobile-web-app-capable" content="yes"><script defer src="/sync.js"></script><title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css"></head>{body}</html>'
+        f'<script>try{{document.documentElement.dataset.theme=localStorage.reisTheme||"dark"}}catch{{}}</script><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><meta name="theme-color" content="#172738"><meta name="apple-mobile-web-app-capable" content="yes"><script defer src="/sync.js?v=2"></script><title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css?v=2"></head>{body}</html>'
     )
 
 
@@ -485,9 +485,9 @@ def shell(title, main, token, active=""):
       <div class="side-bottom"><span class="dot"></span> Рейс · Перевозки
         <p>Учебная практика · УП.02.01</p></div></aside>
       <div class="workspace"><header class="top"><span><span class="dot"></span> {ROLES[role]}</span>
-      <form method="post" action="/logout">{csrf(token)}<span id="sync" role="status">Соединение…</span>
+      <button type="button" class="theme-switch" aria-label="Сменить тему" title="Сменить тему">◐</button><form method="post" action="/logout">{csrf(token)}<span id="sync" role="status">Соединение…</span>
       <button class="outline small" type="submit">Выйти</button></form></header>
-      <main>{main}</main><footer>Рейс · Учебный проект. Демонстрационные данные вымышлены.</footer></div></body>""",
+      <main>{main}</main><footer>Рейс · 1.2 · Учебный проект. Демонстрационные данные вымышлены.</footer></div></body>""",
     )
 
 
@@ -500,7 +500,7 @@ def login(token, error="", name="", accounts=()):
       <h1>Управление<br>перевозками</h1>
       <p>Планирование рейсов, транспорт и водители в одном месте.</p></div>
       <div class="cover-foot">Учебная система <span>УП.02.01</span></div></section>
-      <section class="login-content"><div><p class="eyebrow">Перевозки</p><h2>Вход в систему</h2>
+      <section class="login-content"><div><button type="button" class="theme-switch" aria-label="Сменить тему" title="Сменить тему">◐</button><p class="eyebrow">Перевозки</p><h2>Вход в систему</h2>
       <p>Введите логин и пароль.</p>{alerts([error] if error else [])}
       <form method="post" action="/login">{csrf(token)}
       {field("username", "Логин", name, extra='autocomplete="username" required')}
@@ -747,6 +747,9 @@ ROLES = {"admin": "Администратор", "dispatcher": "Диспетче�
 
 
 def upgrade(db, demo):
+    if "decision" not in {r[1] for r in db.execute("PRAGMA table_info(requests)")}:
+        db.execute("ALTER TABLE requests ADD COLUMN decision TEXT NOT NULL DEFAULT ''")
+        db.execute("ALTER TABLE requests ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
     if "role" not in {r[1] for r in db.execute("PRAGMA table_info(users)")}:
         db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'dispatcher'")
         db.execute("ALTER TABLE users ADD COLUMN client_id INTEGER REFERENCES clients(id)")
@@ -775,7 +778,7 @@ def demo_panel(token, accounts):
             tiles += f"""<form method="post" action="/login">{csrf(token)}
             <input type="hidden" name="password" value="{DEMO_PASSWORD}">
             <button name="username" value="{name}"><span>{ROLES[name]}<small>{name}</small></span>↗</button></form>"""
-    return f"""<div class="demo"><strong>Демо · вход в один клик</strong>
+    return f"""<div class="demo"><strong>Демо 1.2 · вход в один клик</strong>
     <p>Общий пароль <code>{DEMO_PASSWORD}</code></p><div class="tiles">{tiles}</div></div>"""
 
 
@@ -805,23 +808,39 @@ def administration(db, token):
 
 def requests_page(db, token, client=None, errors=(), data=None):
     data = data or {}
-    main = title_block("Заявки", "Заявки на перевозку", "После назначения транспорта заявка становится рейсом.")
+    main = title_block("Заявки", "Заявки на перевозку", "До начала поездки заявку можно отменить.")
     if client:
         fields = "".join(field(k, label, data.get(k, ""), kind, "required maxlength=100")
                          for k, label, kind in [("origin","Откуда","text"), ("destination","Куда","text"),
                                                 ("cargo_kg","Вес груза, кг","number"), ("departure","Желаемая отправка","datetime-local")])
         main += f"""<section class="panel form-panel">{alerts(errors)}<form method="post" action="/request">
         {csrf(token)}<div class="form-grid">{fields}</div>{button('Отправить заявку')}</form></section>"""
-    rows = db.execute("""SELECT r.*, c.name FROM requests r JOIN clients c ON c.id=r.client_id
+    rows = db.execute("""SELECT r.*, c.name, t.status FROM requests r JOIN clients c ON c.id=r.client_id LEFT JOIN trips t ON t.id=r.trip_id
                          WHERE (? IS NULL OR r.client_id=?) ORDER BY r.id DESC""", (client, client)).fetchall()
     if not rows:
         main += '<div class="panel empty">Заявок пока нет</div>'
     for r in rows:
-        control = "Ожидает диспетчера"
+        control = ""
         if r["trip_id"]:
-            control = f"Рейс Р-{r['trip_id']:04d}"
-        elif not client:
-            control = f'<a class="btn" href="/assign?id={r["id"]}">Назначить рейс</a>'
+            control = f"<span>Рейс Р-{r['trip_id']:04d} · {STATUS[r['status']]}</span>"
+        if r["decision"]:
+            result = "Отменена клиентом" if r["decision"] == "cancelled" else "Отклонена диспетчером"
+            control += f'<b class="closed">{result}</b>'
+            if r["reason"]:
+                control += f'<span>Причина отказа — {e(r["reason"])}</span>'
+        elif r["status"] in (None, "planned"):
+            if not r["trip_id"]:
+                control = "Ожидает диспетчера" if client else f'<a class="btn" href="/assign?id={r["id"]}">Назначить рейс</a>'
+            label = "Отменить заявку" if client else "Отклонить заявку"
+            reason = "" if client else '<label>Причина отказа<input name="reason" maxlength="240" required placeholder="Например, нет свободной машины"></label>'
+            warning = "Назначенный рейс тоже будет отменён." if r["trip_id"] else "Заявка останется в истории."
+            control += f"""<details><summary>{label}</summary>
+            <form method="post" action="/request/close">{csrf(token)}
+            <input type="hidden" name="id" value="{r['id']}">
+            <input type="hidden" name="expected" value="{r['trip_id'] or 0}">
+            <p>{warning}</p>{reason}<button class="danger" name="confirm" value="yes">{"Подтвердить отмену" if client else "Подтвердить отказ"}</button>
+            </form></details>"""
+        control = f'<div class="decision">{control}</div>'
         main += f"""<article class="panel item"><div><small>Заявка № {r['id']} · {e(r['name'])}</small>
         <b>{e(r['origin'])} → {e(r['destination'])}</b>
         <small>{dt(r['departure'])} · {number(r['cargo_kg'],'кг')}</small></div>{control}</article>"""
@@ -1043,7 +1062,7 @@ class Handler(BaseHTTPRequestHandler):
             if page.path == "/admin":
                 return self.send(administration(db, token)) if role == "admin" else self.denied()
             if page.path == "/assign":
-                row = db.execute("SELECT * FROM requests WHERE id=? AND trip_id IS NULL",
+                row = db.execute("SELECT * FROM requests WHERE id=? AND trip_id IS NULL AND decision=''",
                                  (parse_id(q.get("id","")),)).fetchone()
                 if not row:
                     return self.denied(409, "Заявка уже обработана или не найдена.")
@@ -1128,6 +1147,30 @@ class Handler(BaseHTTPRequestHandler):
             if not u:
                 return self.denied()
             role = u["role"]
+            if page == "/request/close":
+                client = role == "client"
+                if role not in ("admin", "dispatcher", "client") or (client and not u["client_id"]):
+                    return self.denied()
+                req = db.execute("SELECT * FROM requests WHERE id=?", (idx,)).fetchone()
+                if not req or (client and req["client_id"] != u["client_id"]):
+                    return self.denied()
+                if req["decision"] or str(req["trip_id"] or 0) != data.get("expected"):
+                    return self.denied(409, "Заявка изменилась. Проверьте её статус.")
+                reason = "" if client else data.get("reason", "").strip()
+                if data.get("confirm") != "yes" or (not client and not 1 <= len(reason) <= 240):
+                    return self.denied(422, "Подтвердите действие. Для отказа нужна причина до 240 символов.")
+                if req["trip_id"]:
+                    changed = db.execute("""UPDATE trips SET status='cancelled'
+                        WHERE id=? AND client_id=? AND status='planned'""",
+                        (req["trip_id"],req["client_id"])).rowcount
+                    if not changed:
+                        return self.denied(409,"Можно отменить только запланированный рейс.")
+                decision = "cancelled" if client else "rejected"
+                db.execute("UPDATE requests SET decision=?, reason=? WHERE id=?", (decision,reason,idx))
+                action = "Отмена" if client else "Отказ"
+                log_event(db, user, f"{action} · заявка № {idx}" + (f" · {reason}" if reason else ""))
+                db.commit()
+                return self.redir("/requests")
             if role == "client" and u["client_id"] and page == "/request":
                 error = submit_request(db, token, u, data)
                 if error:
@@ -1205,6 +1248,11 @@ class Handler(BaseHTTPRequestHandler):
         )
         if data.get("id") and not row:
             return self.missing(token)
+        linked = db.execute("SELECT client_id,decision FROM requests WHERE trip_id=?", (idx,)).fetchone() if idx else None
+        if linked and linked["decision"]:
+            return self.denied(409,"Заявка закрыта. Для новой перевозки создайте новый рейс.")
+        if linked and page.endswith("/save") and str(linked["client_id"]) != data.get("client_id"):
+            return self.denied(409,"Нельзя менять клиента связанной заявки.")
         if row and data.get("version") and data["version"] != trip_version(row):
             return self.denied(409,"Другой пользователь изменил рейс. Откройте свежую запись.")
         if page.endswith("/delete"):
@@ -1227,7 +1275,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redir("/trips?" + urlencode({"m": "Рейс удалён."}))
         request_id = parse_id(data.get("request_id", ""))
         if data.get("request_id"):
-            req = db.execute("SELECT * FROM requests WHERE id=? AND trip_id IS NULL", (request_id,)).fetchone()
+            req = db.execute("SELECT * FROM requests WHERE id=? AND trip_id IS NULL AND decision=''", (request_id,)).fetchone()
             if idx or not req:
                 return self.denied(409,"Заявка уже обработана или не найдена.")
             if str(req["client_id"]) != data.get("client_id"):
