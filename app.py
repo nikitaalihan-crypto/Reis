@@ -454,7 +454,7 @@ def document(title, body):
     return (
         '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css"></head>{body}</html>'
+        f'<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><meta name="theme-color" content="#172738"><meta name="apple-mobile-web-app-capable" content="yes"><script defer src="/sync.js"></script><title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css"></head>{body}</html>'
     )
 
 
@@ -482,10 +482,10 @@ def shell(title, main, token, active=""):
         f"""<body class="app"><aside class="sidebar">
       <a class="brand" href="/"><span>↗</span>Рейс<span class="brand-period">.</span></a>
       <p class="side-label">Рабочая область</p><nav aria-label="Основная навигация">{nav}</nav>
-      <div class="side-bottom"><span class="dot"></span> Локальная учётная система
+      <div class="side-bottom"><span class="dot"></span> Рейс · Перевозки
         <p>Учебная практика · УП.02.01</p></div></aside>
       <div class="workspace"><header class="top"><span><span class="dot"></span> {ROLES[role]}</span>
-      <form method="post" action="/logout">{csrf(token)}<span class="username">{role}</span>
+      <form method="post" action="/logout">{csrf(token)}<span id="sync" role="status">Соединение…</span>
       <button class="outline small" type="submit">Выйти</button></form></header>
       <main>{main}</main><footer>Рейс · Учебный проект. Демонстрационные данные вымышлены.</footer></div></body>""",
     )
@@ -592,6 +592,10 @@ def trip_list(db, query, token):
     return shell("Рейсы", main, token, "trips")
 
 
+def trip_version(row):
+    return hashlib.sha256(repr([row[k] for k in TRIP_FIELDS]).encode()).hexdigest()
+
+
 def trip_form(db, token, record=None, trip_id=None, errors=()):
     r = record or {}
     name = f"Рейс Р-{trip_id:04d}" if trip_id else "Новый рейс"
@@ -601,6 +605,8 @@ def trip_form(db, token, record=None, trip_id=None, errors=()):
         name = f'Назначение по заявке № {e(r["request_id"])}'
     if trip_id:
         fields = f'<input type="hidden" name="id" value="{trip_id}">'
+        version = r.get("version") or (trip_version(r) if all(k in r for k in TRIP_FIELDS) else "")
+        fields += f'<input type="hidden" name="version" value="{e(version)}">'
     options = []
     for kind in ("clients", "drivers", "vehicles"):
         rs = db.execute(f"SELECT * FROM {kind} ORDER BY id").fetchall()
@@ -640,7 +646,7 @@ def trip_form(db, token, record=None, trip_id=None, errors=()):
     fields += f'<label class="wide">Примечание<textarea name="notes" rows="2" maxlength="500">{e(r.get("notes", ""))}</textarea></label></div>'
     delete = (
         f'''<form class="delete-form" method="post" action="/trips/delete">{csrf(token)}
-    <input type="hidden" name="id" value="{trip_id}"><label><input type="checkbox" name="confirm" required> Подтверждаю удаление рейса</label><button class="danger" type="submit">Удалить рейс</button></form>'''
+    <input type="hidden" name="version" value="{e(version)}"><input type="hidden" name="id" value="{trip_id}"><label><input type="checkbox" name="confirm" required> Подтверждаю удаление рейса</label><button class="danger" type="submit">Удалить рейс</button></form>'''
         if trip_id
         else ""
     )
@@ -872,6 +878,8 @@ class RejsServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, db_path, demo=True):
+        self.pair_key = None
+        self.link = None
         self.demo = demo
         self.db_path = db_path
         self.sessions = {}
@@ -884,11 +892,15 @@ class Handler(BaseHTTPRequestHandler):
         raw = data.encode("utf-8") if isinstance(data, str) else data
         self.send_response(status)
         self.send_header("Content-Type", kind)
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "no-store")
+        cacheable = urlsplit(self.path).path in ("/assets/style.css","/sync.js","/icon-192.png","/icon-512.png")
+        self.send_header("Cache-Control", "private, max-age=600" if cacheable else "no-store")
         for k, v in (headers or {}).items():
+            if self.server.pair_key and k.lower()=="set-cookie" and "; Secure" not in v:
+                v += "; Secure"
             self.send_header(k, v)
         self.end_headers()
         if raw:
@@ -973,13 +985,37 @@ class Handler(BaseHTTPRequestHandler):
             current_role.set(row["role"])
             return row
 
+    def paired(self):
+        if not self.server.pair_key:
+            return True
+        cookie = self.cookies().get("__Host-reis_device")
+        return cookie and hmac.compare_digest(cookie.value.encode(), self.server.pair_key.encode())
+
+    def pairing(self, error=""):
+        return self.send(document("Подключение", f"""<body class="login"><main class="panel pair">
+        <h1>Рейс</h1><p>Введите код из окна «Подключить телефон» на компьютере.</p>
+        <form action="/pair" method="post"><label>Код устройства<input type="password" name="key" autocomplete="off" required></label>
+        <button>Подключиться</button></form><p>{error}</p></main></body>"""))
+
     def do_GET(self):
         page = urlsplit(self.path)
         q = {k: v[0] for k, v in parse_qs(page.query, keep_blank_values=True).items()}
+        static = {"/manifest.webmanifest":"application/manifest+json","/sync.js":"text/javascript",
+                  "/sw.js":"text/javascript","/icon-192.png":"image/png","/icon-512.png":"image/png"}
+        if page.path == "/favicon.ico":
+            return self.send(b"",204)
+        if page.path in static:
+            return self.send((ROOT/"assets"/page.path[1:]).read_bytes(),kind=static[page.path])
+        if page.path == "/connect" and self.server.link:
+            if self.headers.get("Host") != "127.0.0.1:8020":
+                return self.denied()
+            return self.send(self.server.link.panel())
         if page.path == "/assets/style.css":
             return self.send(
                 (ROOT / "assets/style.css").read_bytes(), kind="text/css; charset=utf-8"
             )
+        if not self.paired():
+            return self.pairing()
         token, user = self.session()
         if page.path == "/login":
             return self.redir("/") if user else self.render_login()
@@ -1059,6 +1095,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(
                 "Некорректная форма.", 400, kind="text/plain; charset=utf-8"
             )
+        if self.server.pair_key and page == "/pair":
+            if hmac.compare_digest(data.get("key","").strip().lower().encode(),self.server.pair_key.encode()):
+                return self.redir("/login", {"Set-Cookie":f"__Host-reis_device={self.server.pair_key}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=86400"})
+            return self.pairing("Код не подошёл. Проверьте код на ПК.")
+        if not self.paired():
+            return self.denied()
         token, user = self.session()
         if page == "/login":
             return self.post_login(data, user)
@@ -1163,6 +1205,8 @@ class Handler(BaseHTTPRequestHandler):
         )
         if data.get("id") and not row:
             return self.missing(token)
+        if row and data.get("version") and data["version"] != trip_version(row):
+            return self.denied(409,"Другой пользователь изменил рейс. Откройте свежую запись.")
         if page.endswith("/delete"):
             if not row:
                 return self.missing(token)

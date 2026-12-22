@@ -189,6 +189,27 @@ class HTTP(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM trips").fetchone()[0],6)
 
 
+    def test_mobile_pairing_gate(self):
+        self.server.pair_key = "a"*16
+        for path in ("/", "/login", "/admin", "/print?id=1", "/connect"):
+            body = self.request(path)[1]
+            self.assertIn('action="/pair"', body)
+            self.assertNotIn("reis-demo", body)
+        self.assertEqual(self.request("/login", {"username":"admin","password":"reis-demo"})[0],403)
+        self.assertIn("Код не подошёл",self.request("/pair",{"key":"wrong"})[1])
+        self.assertIn("standalone",self.request("/manifest.webmanifest")[1])
+
+    def test_stale_trip_form(self):
+        token = self.login()
+        form = self.request("/trips/edit?id=1")[1]
+        version = re.search('name="version" value="([^"]+)"',form).group(1)
+        with connect(self.path) as db:
+            db.execute("UPDATE trips SET status='done' WHERE id=1")
+        self.assertEqual(self.request("/trips/save",example(id="1",csrf=token,version=version))[0],409)
+        with connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT status FROM trips WHERE id=1").fetchone()[0],"done")
+
+
     def test_two_login_tabs(self):
         token = self.token(self.request("/login")[1])
         self.request("/login")

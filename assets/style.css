@@ -947,3 +947,22 @@ textarea {
     .journey {padding:0 12px}
 }
 
+
+.pair {width:min(100%,520px);padding:24px;text-align:center;overflow-wrap:anywhere}
+.pair input {font-size:18px}
+.pair h2 {font-family:monospace;letter-spacing:1px}
+.qr svg {width:min(68vw,255px);height:auto}
+#sync {font-size:12px;color:var(--sub)}
+#sync[data-live=yes] {color:var(--green-ink)}
+#sync[data-live=no] {color:#b32826}
+@media(max-width:620px){
+    .top {font-size:12px}
+    .top form {gap:6px}
+    .top button {min-height:40px}
+    .login-cover .cover-copy h1 {font-size:30px}
+    .login-cover {min-height:150px}
+    input,select,textarea {font-size:16px}
+    .sidebar nav a,.journey a,.item a {min-height:40px;display:flex;align-items:center}
+    .workspace>footer {padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+}
+
