@@ -131,6 +131,13 @@ class HTTP(unittest.TestCase):
         self.assertEqual(status, 200)
         return self.token(body)
 
+    def test_two_login_tabs(self):
+        token = self.token(self.request("/login")[1])
+        self.request("/login")
+        params = {"csrf": token, "username": DEMO_USER, "password": DEMO_PASSWORD}
+        self.assertEqual(self.request("/login", params)[0], 200)
+        self.assertEqual(self.request("/trips")[2], self.host + "/trips")
+
     def test_login_gate_wrong_password_correct_login_logout(self):
         _, body, url = self.request("/trips")
         self.assertTrue(url.endswith("/login"))

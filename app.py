@@ -745,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
             return SimpleCookie()
 
     def session(self):
-        cookie = self.cookies().get("reis_session")
+        cookie = self.cookies().get(f"reis_session_{self.server.server_port}")
         if not cookie:
             return None, None
         token = cookie.value
@@ -766,7 +766,7 @@ class Handler(BaseHTTPRequestHandler):
             login(token, error, name),
             status,
             {
-                "Set-Cookie": f"reis_login={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=900"
+                "Set-Cookie": f"reis_login_{self.server.server_port}_{token}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=900"
             },
         )
 
@@ -877,7 +877,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.redir(
                 "/login",
                 {
-                    "Set-Cookie": "reis_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+                    "Set-Cookie": f"reis_session_{self.server.server_port}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
                 },
             )
         idx = parse_id(data.get("id", ""))
@@ -894,8 +894,8 @@ class Handler(BaseHTTPRequestHandler):
     def post_login(self, data, user):
         if user:
             return self.redir("/")
-        cookie = self.cookies().get("reis_login")
         login_token = data.get("csrf", "")
+        cookie = self.cookies().get(f"reis_login_{self.server.server_port}_{login_token}")
         expiry = 0
         if cookie and hmac.compare_digest(cookie.value.encode(), login_token.encode()):
             expiry = self.server.login_nonces.pop(login_token, 0)
@@ -918,7 +918,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.redir(
             "/",
             {
-                "Set-Cookie": f"reis_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"
+                "Set-Cookie": f"reis_session_{self.server.server_port}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"
             },
         )
 
