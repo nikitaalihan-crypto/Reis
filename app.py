@@ -1,0 +1,1079 @@
+"""Рейс: локальная диспетчерская веб-система для учебной практики."""
+
+import argparse
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from html import escape
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+ROOT = Path(__file__).resolve().parent
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+ id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS clients (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drivers (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, license TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS vehicles (
+ id INTEGER PRIMARY KEY, plate TEXT NOT NULL UNIQUE, model TEXT NOT NULL,
+ capacity_kg INTEGER NOT NULL CHECK (capacity_kg > 0)
+);
+CREATE TABLE IF NOT EXISTS trips (
+ id INTEGER PRIMARY KEY,
+ client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+ driver_id INTEGER NOT NULL REFERENCES drivers(id) ON DELETE RESTRICT,
+ vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE RESTRICT,
+ origin TEXT NOT NULL, destination TEXT NOT NULL,
+ departure TEXT NOT NULL, arrival TEXT NOT NULL CHECK (arrival > departure),
+ distance_km INTEGER NOT NULL CHECK (distance_km > 0),
+ cargo_kg INTEGER NOT NULL CHECK (cargo_kg > 0),
+ status TEXT NOT NULL CHECK (status IN ('planned','active','done','cancelled')),
+ notes TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_trips_departure ON trips(departure);
+CREATE INDEX IF NOT EXISTS idx_trips_client ON trips(client_id);
+CREATE INDEX IF NOT EXISTS idx_trips_driver ON trips(driver_id);
+CREATE INDEX IF NOT EXISTS idx_trips_vehicle ON trips(vehicle_id);
+"""
+TRIP_SELECT = """SELECT t.*, c.name AS client, c.phone AS client_phone,
+ d.name AS driver, d.phone AS driver_phone, d.license AS driver_license,
+ v.plate, v.model, v.capacity_kg
+ FROM trips t JOIN clients c ON t.client_id=c.id
+ JOIN drivers d ON t.driver_id=d.id JOIN vehicles v ON t.vehicle_id=v.id"""
+STAT_SQL = """SELECT COUNT(*) AS total,
+ COUNT(CASE WHEN status = 'active' THEN 1 END) AS active,
+ COUNT(CASE WHEN status = 'done' THEN 1 END) AS done,
+ MIN(distance_km) AS min_km, ROUND(AVG(distance_km),1) AS avg_km, MAX(distance_km) AS max_km
+ FROM trips WHERE status != 'cancelled'"""
+STATUS = {
+    "planned": "Запланирован",
+    "active": "В пути",
+    "done": "Выполнен",
+    "cancelled": "Отменён",
+}
+CARDS = {
+    "clients": ("Клиенты", [("name", "Название организации"), ("phone", "Телефон")]),
+    "drivers": (
+        "Водители",
+        [("name", "ФИО"), ("phone", "Телефон"), ("license", "Номер удостоверения")],
+    ),
+    "vehicles": (
+        "Транспорт",
+        [
+            ("plate", "Государственный номер"),
+            ("model", "Марка и модель"),
+            ("capacity_kg", "Грузоподъёмность, кг"),
+        ],
+    ),
+}
+TRIP_FIELDS = (
+    "client_id",
+    "driver_id",
+    "vehicle_id",
+    "origin",
+    "destination",
+    "departure",
+    "arrival",
+    "distance_km",
+    "cargo_kg",
+    "status",
+    "notes",
+)
+DEMO_USER, DEMO_PASSWORD = "dispatcher", "reis-demo"
+SESSION_TTL = 3600 * 8
+
+
+@contextmanager
+def connect(path):
+    """SQLite открывается отдельно для каждого HTTP-запроса."""
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def password_hash(password, salt=None):
+    salt = salt if salt is not None else os.urandom(16).hex()
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), bytes.fromhex(salt), 260_000
+    )
+    return salt + ":" + digest.hex()
+
+
+def verify_password(password, stored):
+    return hmac.compare_digest(stored, password_hash(password, stored.split(":")[0]))
+
+
+def setup(path, demo=True):
+    """Создать учебную БД; демо-данные записываются только один раз."""
+    new = not Path(path).exists()
+    with connect(path) as db:
+        db.executescript(SCHEMA)
+        if not new:
+            return
+        db.execute(
+            "INSERT INTO users(username,password_hash) VALUES (?,?)",
+            (DEMO_USER, password_hash(DEMO_PASSWORD)),
+        )
+        if not demo:
+            return
+        db.executemany(
+            "INSERT INTO clients(name,phone) VALUES (?,?)",
+            [
+                ("ООО «Меридиан Логистика»", "+7 (000) 101-10-10"),
+                ("ООО «Норд Комплект»", "+7 (000) 102-20-20"),
+                ("ИП «Вектор Поставка»", "+7 (000) 103-30-30"),
+                ("ООО «Тихий склад»", "+7 (000) 104-40-40"),
+            ],
+        )
+        db.executemany(
+            "INSERT INTO drivers(name,phone,license) VALUES (?,?,?)",
+            [
+                ("Кирилл Орлов", "+7 (000) 201-10-10", "УЧ-00101"),
+                ("Елена Белова", "+7 (000) 202-20-20", "УЧ-00102"),
+                ("Максим Серов", "+7 (000) 203-30-30", "УЧ-00103"),
+                ("Анна Лебедева", "+7 (000) 204-40-40", "УЧ-00104"),
+            ],
+        )
+        db.executemany(
+            "INSERT INTO vehicles(plate,model,capacity_kg) VALUES (?,?,?)",
+            [
+                ("УЧЕБ-101", "ГАЗель Next", 1500),
+                ("УЧЕБ-102", "ГАЗон Next", 5000),
+                ("УЧЕБ-103", "Foton S120", 7000),
+                ("УЧЕБ-104", "Соболь NN", 900),
+            ],
+        )
+        db.executemany(
+            "INSERT INTO trips ("
+            + ", ".join(TRIP_FIELDS)
+            + ") VALUES ("
+            + ",".join("?" * len(TRIP_FIELDS))
+            + ")",
+            [
+                (
+                    1,
+                    1,
+                    1,
+                    "Москва",
+                    "Тверь",
+                    "2026-12-09T08:30",
+                    "2026-12-09T12:15",
+                    178,
+                    1050,
+                    "active",
+                    "Погрузка со двора, ворота №2.",
+                ),
+                (
+                    2,
+                    2,
+                    2,
+                    "Москва",
+                    "Ярославль",
+                    "2026-12-09T09:10",
+                    "2026-12-09T15:40",
+                    272,
+                    3200,
+                    "active",
+                    "Груз на четырёх палетах.",
+                ),
+                (
+                    3,
+                    3,
+                    3,
+                    "Мытищи",
+                    "Владимир",
+                    "2026-12-09T15:00",
+                    "2026-12-09T19:00",
+                    194,
+                    4900,
+                    "planned",
+                    "Созвон за час до разгрузки.",
+                ),
+                (
+                    4,
+                    4,
+                    4,
+                    "Москва",
+                    "Подольск",
+                    "2026-12-08T14:00",
+                    "2026-12-08T16:30",
+                    45,
+                    550,
+                    "done",
+                    "Приёмка на складе №3.",
+                ),
+                (
+                    1,
+                    3,
+                    3,
+                    "Москва",
+                    "Рязань",
+                    "2026-12-08T08:00",
+                    "2026-12-08T12:30",
+                    212,
+                    2750,
+                    "done",
+                    "Документы переданы.",
+                ),
+                (
+                    2,
+                    1,
+                    1,
+                    "Химки",
+                    "Клин",
+                    "2026-12-10T10:00",
+                    "2026-12-10T12:30",
+                    71,
+                    850,
+                    "planned",
+                    "Не ставить груз на ребро.",
+                ),
+            ],
+        )
+
+
+def e(value):
+    return escape(str(value if value is not None else ""), quote=True)
+
+
+def dt(value):
+    return datetime.fromisoformat(value).strftime("%d.%m.%Y, %H:%M")
+
+
+def number(value, suffix=""):
+    if value is None:
+        return "—"
+    num = (
+        f"{value:,.1f}".replace(",", " ").replace(".", ",")
+        if value % 1
+        else f"{int(value):,}".replace(",", " ")
+    )
+    return num + (" " + suffix if suffix else "")
+
+
+def positive(data, key, title, errors):
+    try:
+        n = int(data.get(key, ""))
+        if not 0 < n <= 1_000_000:
+            raise ValueError
+        return n
+    except ValueError:
+        errors.append(f"«{title}»: укажите целое число от 1 до 1 000 000.")
+        return 0
+
+
+def required(data, key, label, errors, maximum=100):
+    value = data.get(key, "").strip()
+    if not value or len(value) > maximum:
+        errors.append(f"«{label}»: заполните поле, не более {maximum} символов.")
+    return value
+
+
+def parse_id(value: str) -> int | None:
+    try:
+        number = int(value)
+    except ValueError:
+        return None
+    if 0 < number <= 9_223_372_036_854_775_807:
+        return number
+    return None
+
+
+def validate_trip(db, data, current_id=None):
+    """Проверка ссылок, хронологии, веса, пробега и занятости ресурсов."""
+    errors = []
+    clean = {
+        key: required(data, key, label, errors)
+        for key, label in [
+            ("origin", "Пункт отправления"),
+            ("destination", "Пункт назначения"),
+        ]
+    }
+    if (
+        clean["origin"]
+        and clean["origin"].casefold() == clean["destination"].casefold()
+    ):
+        errors.append("Пункты отправления и назначения должны различаться.")
+    for key, label in [("distance_km", "Расстояние"), ("cargo_kg", "Вес груза")]:
+        clean[key] = positive(data, key, label, errors)
+    for field, table, title in [
+        ("client_id", "clients", "клиента"),
+        ("driver_id", "drivers", "водителя"),
+        ("vehicle_id", "vehicles", "транспорт"),
+    ]:
+        val = parse_id(data.get(field, ""))
+        clean[field] = val
+        row = db.execute(f"SELECT * FROM {table} WHERE id=?", (val,)).fetchone()
+        if row is None:
+            errors.append(f"Выберите {title} из списка.")
+        if row and table == "vehicles" and clean["cargo_kg"] > row["capacity_kg"]:
+            errors.append(
+                f"Вес груза превышает грузоподъёмность машины: {number(row['capacity_kg'], 'кг')}."
+            )
+    for key, label in [
+        ("departure", "Дата и время отправления"),
+        ("arrival", "Дата и время прибытия"),
+    ]:
+        clean[key] = data.get(key, "")
+        try:
+            if (
+                len(clean[key]) != 16
+                or datetime.fromisoformat(clean[key]).strftime("%Y-%m-%dT%H:%M")
+                != clean[key]
+            ):
+                raise ValueError
+        except ValueError:
+            errors.append(f"Укажите корректные дату и время: «{label}».")
+    if clean["arrival"] <= clean["departure"]:
+        errors.append("Прибытие должно быть позже отправления.")
+    clean["status"] = data.get("status", "")
+    if clean["status"] not in STATUS:
+        errors.append("Выберите статус из списка.")
+    clean["notes"] = data.get("notes", "").strip()
+    if len(clean["notes"]) > 500:
+        errors.append("Примечание должно содержать не более 500 символов.")
+    if not errors and clean["status"] in {"planned", "active"}:
+        overlap = db.execute(
+            """SELECT id FROM trips WHERE id != ? AND status IN ('planned','active')
+          AND departure < ? AND arrival > ? AND (driver_id = ? OR vehicle_id = ?) LIMIT 1""",
+            (
+                current_id or 0,
+                clean["arrival"],
+                clean["departure"],
+                clean["driver_id"],
+                clean["vehicle_id"],
+            ),
+        ).fetchone()
+        if overlap:
+            errors.append(
+                f"Водитель или машина уже заняты в рейсе №{overlap['id']:04d} на это время."
+            )
+    return clean, errors
+
+
+def validate_card(db, kind, data, current_id):
+    values, errors = {}, []
+    for key, label in CARDS[kind][1]:
+        if key == "capacity_kg":
+            values[key] = positive(data, key, label, errors)
+        else:
+            values[key] = required(
+                data, key, label, errors, 100 if key in {"name", "model"} else 30
+            )
+    if (
+        "phone" in values
+        and values["phone"]
+        and (
+            not re.fullmatch(r"[+0-9 ()-]+", values["phone"])
+            or not 7 <= sum(c.isdigit() for c in values["phone"]) <= 15
+        )
+    ):
+        errors.append(
+            "Укажите телефон с 7–15 цифрами; допустимы +, пробелы, скобки и дефисы."
+        )
+    if kind == "vehicles" and current_id and not errors:
+        bad = db.execute(
+            "SELECT id FROM trips WHERE vehicle_id=? AND cargo_kg>? LIMIT 1",
+            (current_id, values["capacity_kg"]),
+        ).fetchone()
+        if bad:
+            errors.append(
+                f"Новая грузоподъёмность меньше веса груза в рейсе №{bad['id']:04d}."
+            )
+    return values, errors
+
+
+def csrf(token):
+    return f'<input type="hidden" name="csrf" value="{e(token)}">'
+
+
+def alerts(messages):
+    return (
+        '<div class="alerts" role="alert">'
+        + "".join(f"<p>{e(x)}</p>" for x in messages)
+        + "</div>"
+        if messages
+        else ""
+    )
+
+
+def notice(msg):
+    return f'<div class="notice" role="status">{e(msg)}</div>' if msg else ""
+
+
+def field(name, label, value="", kind="text", extra=""):
+    return f'<label>{e(label)}<input name="{e(name)}" type="{kind}" value="{e(value)}" {extra}></label>'
+
+
+def select(name, label, options, chosen="", placeholder="Выберите"):
+    rows = f'<option value="">{e(placeholder)}</option>' if placeholder else ""
+    for key, val in options:
+        rows += f'<option value="{e(key)}" {"selected" if str(key) == str(chosen) else ""}>{e(val)}</option>'
+    return f'<label>{e(label)}<select name="{e(name)}">{rows}</select></label>'
+
+
+def button(label="Сохранить"):
+    return f'<button type="submit">{e(label)}</button>'
+
+
+def document(title, body):
+    return (
+        '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'<title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css"></head>{body}</html>'
+    )
+
+
+def shell(title, main, token, active=""):
+    navs = [
+        ("home", "/", "Обзор"),
+        ("trips", "/trips", "Рейсы"),
+        ("clients", "/cards?kind=clients", "Клиенты"),
+        ("drivers", "/cards?kind=drivers", "Водители"),
+        ("vehicles", "/cards?kind=vehicles", "Транспорт"),
+    ]
+    nav = "".join(
+        f'<a href="{url}" {"class=selected aria-current=page" if key == active else ""}>{label}</a>'
+        for key, url, label in navs
+    )
+    return document(
+        title,
+        f"""<body class="app"><aside class="sidebar">
+      <a class="brand" href="/"><span>↗</span>Рейс<span class="brand-period">.</span></a>
+      <p class="side-label">Рабочая область</p><nav aria-label="Основная навигация">{nav}</nav>
+      <div class="side-bottom"><span class="dot"></span> Локальная учётная система
+        <p>Учебная практика · УП.02.01</p></div></aside>
+      <div class="workspace"><header class="top"><span><span class="dot"></span> Диспетчерский центр</span>
+      <form method="post" action="/logout">{csrf(token)}<span class="username">Диспетчер</span>
+      <button class="outline small" type="submit">Выйти</button></form></header>
+      <main>{main}</main><footer>Рейс · Учебный проект. Демонстрационные данные вымышлены.</footer></div></body>""",
+    )
+
+
+def login(token, error="", name=""):
+    return document(
+        "Вход",
+        f"""<body class="login"><main class="login-wrap">
+      <section class="login-cover"><a class="brand" href="/"><span>↗</span>Рейс<span class="brand-period">.</span></a>
+      <div class="cover-copy"><div class="eyebrow">Рабочая область</div>
+      <h1>Управление<br>перевозками</h1>
+      <p>Планирование рейсов, транспорт и водители в одном месте.</p></div>
+      <div class="cover-foot">Учебная система <span>УП.02.01</span></div></section>
+      <section class="login-content"><div><p class="eyebrow">Диспетчерская</p><h2>Вход в систему</h2>
+      <p>Введите логин и пароль.</p>{alerts([error] if error else [])}
+      <form method="post" action="/login">{csrf(token)}
+      {field("username", "Логин", name, extra='autocomplete="username" required')}
+      {field("password", "Пароль", kind="password", extra='autocomplete="current-password" required')}
+      {button("Войти в систему")}</form><div class="hint">Демо-доступ: <code>dispatcher</code> / <code>reis-demo</code></div></div></section>
+      </main></body>""",
+    )
+
+
+def title_block(kicker, title, sub, action=""):
+    return f'<section class="title"><div><p class="eyebrow">{kicker}</p><h1>{title}</h1><p>{sub}</p></div>{action}</section>'
+
+
+def badge(status):
+    return f'<span class="badge {status}"><i></i>{STATUS[status]}</span>'
+
+
+def trips_table(rows):
+    if not rows:
+        return '<div class="empty">Рейсов не найдено. Измените фильтр или добавьте новый рейс.</div>'
+    body = ""
+    for r in rows:
+        body += f"""<tr><td class="mono">Р-{r["id"]:04d}</td>
+        <td><b>{e(r["origin"])} <em>→</em> {e(r["destination"])}</b><small>{e(r["client"])}</small></td>
+        <td>{e(r["driver"])}<small>{e(r["plate"])}</small></td>
+        <td>{dt(r["departure"])}<small>{number(r["distance_km"], "км")}</small></td><td>{badge(r["status"])}</td>
+        <td class="tr-actions"><a href="/trips/edit?id={r["id"]}">Открыть</a>
+        <a aria-label="Маршрутный лист Р-{r["id"]:04d}" href="/print?id={r["id"]}">Лист</a></td></tr>"""
+    return (
+        '<div class="table-wrap"><table><thead><tr><th>Номер</th><th>Маршрут</th><th>Водитель / транспорт</th><th>Отправление</th><th>Статус</th><th>Действия</th></tr></thead><tbody>'
+        + body
+        + "</tbody></table></div>"
+    )
+
+
+def dashboard(db, token):
+    stat = db.execute(STAT_SQL).fetchone()
+    pending = db.execute(
+        TRIP_SELECT
+        + " WHERE t.status IN ('planned','active') ORDER BY t.departure LIMIT 6"
+    ).fetchall()
+    tiles = ""
+    for label, key, unit in [
+        ("Всего рейсов", "total", ""),
+        ("Сейчас в пути", "active", ""),
+        ("Завершено", "done", ""),
+        ("Средний пробег", "avg_km", "км"),
+    ]:
+        tiles += f'<article class="tile"><span>{label}</span><strong>{number(stat[key], unit)}</strong></article>'
+    main = title_block(
+        "Обзор",
+        "Диспетчерская доска",
+        "Следите за перевозками и открывайте маршрутные листы.",
+        '<a class="btn" href="/trips/new">Новый рейс</a>',
+    )
+    main += f'<div class="tiles">{tiles}</div><div class="stats"><b>Расстояние</b> <span>Минимум <strong>{number(stat["min_km"], "км")}</strong></span> <span>Максимум <strong>{number(stat["max_km"], "км")}</strong></span></div>'
+    main += f'<section class="panel"><div class="panel-head"><h2>Активные маршруты</h2><a href="/trips">Все рейсы</a></div>{trips_table(pending)}</section>'
+    return shell("Диспетчерская доска", main, token, "home")
+
+
+def trip_list(db, query, token):
+    status = query.get("status", "")
+    q = query.get("q", "").strip()[:100]
+    where, args = [], []
+    if status in STATUS:
+        where.append("t.status = ?")
+        args.append(status)
+    if q:
+        where.append(
+            "(t.origin LIKE ? OR t.destination LIKE ? OR c.name LIKE ? OR d.name LIKE ?)"
+        )
+        args.extend([f"%{q}%"] * 4)
+    rows = db.execute(
+        TRIP_SELECT
+        + (" WHERE " + " AND ".join(where) if where else "")
+        + " ORDER BY t.departure DESC,t.id DESC",
+        args,
+    ).fetchall()
+    main = title_block(
+        "Перевозки",
+        "Рейсы",
+        "Просмотр, поиск и управление всеми перевозками.",
+        '<a class="btn" href="/trips/new">Новый рейс</a>',
+    )
+    main += f"""<section class="panel">{notice(query.get("m", ""))}<form method="get" action="/trips" class="filters">
+        {field("q", "Поиск", q, kind="search", extra='placeholder="Город, клиент или водитель"')}
+        {select("status", "Статус", STATUS.items(), status, "Все статусы")}{button("Найти")}
+        <a class="btn outline" href="/trips">Сбросить</a></form>{trips_table(rows)}</section>"""
+    return shell("Рейсы", main, token, "trips")
+
+
+def trip_form(db, token, record=None, trip_id=None, errors=()):
+    r = record or {}
+    name = f"Рейс Р-{trip_id:04d}" if trip_id else "Новый рейс"
+    fields = ""
+    if trip_id:
+        fields = f'<input type="hidden" name="id" value="{trip_id}">'
+    options = []
+    for kind in ("clients", "drivers", "vehicles"):
+        rs = db.execute(f"SELECT * FROM {kind} ORDER BY id").fetchall()
+        options.append(
+            [
+                (
+                    x["id"],
+                    x["name"]
+                    if kind != "vehicles"
+                    else f"{x['plate']} · {x['model']} · {number(x['capacity_kg'], 'кг')}",
+                )
+                for x in rs
+            ]
+        )
+    fields += '<h3>Участники перевозки</h3><div class="form-grid three">'
+    for idx, (key, label) in enumerate(
+        [
+            ("client_id", "Клиент"),
+            ("driver_id", "Водитель"),
+            ("vehicle_id", "Автомобиль"),
+        ]
+    ):
+        fields += select(key, label, options[idx], r.get(key, ""))
+    fields += '</div><h3>Маршрут и график</h3><div class="form-grid">'
+    for key, label, input_type, extra in [
+        ("origin", "Пункт отправления", "text", 'placeholder="Например, Москва"'),
+        ("destination", "Пункт назначения", "text", 'placeholder="Например, Тверь"'),
+        ("departure", "Дата и время отправления", "datetime-local", ""),
+        ("arrival", "Дата и время прибытия", "datetime-local", ""),
+        ("distance_km", "Расстояние, км", "number", 'min="1" step="1"'),
+        ("cargo_kg", "Вес груза, кг", "number", 'min="1" step="1"'),
+    ]:
+        fields += field(key, label, r.get(key, ""), input_type, extra)
+    fields += select(
+        "status", "Статус", STATUS.items(), r.get("status", "planned"), None
+    )
+    fields += f'<label class="wide">Примечание<textarea name="notes" rows="2" maxlength="500">{e(r.get("notes", ""))}</textarea></label></div>'
+    delete = (
+        f'''<form class="delete-form" method="post" action="/trips/delete">{csrf(token)}
+    <input type="hidden" name="id" value="{trip_id}"><label><input type="checkbox" name="confirm" required> Подтверждаю удаление рейса</label><button class="danger" type="submit">Удалить рейс</button></form>'''
+        if trip_id
+        else ""
+    )
+    main = title_block(
+        "Перевозки",
+        name,
+        "Заполните маршрут, назначьте водителя и автомобиль.",
+        '<a class="btn outline" href="/trips">← К рейсам</a>',
+    )
+    main += f"""<section class="panel form-panel">{alerts(errors)}<form method="post" action="/trips/save">{csrf(token)}{fields}
+      <div class="form-actions">{button("Сохранить рейс")}{f'<a class="btn outline" href="/print?id={trip_id}">Маршрутный лист</a>' if trip_id else ""}</div>
+      </form>{delete}</section>"""
+    return shell(name, main, token, "trips")
+
+
+def cards_page(db, token, kind, editing=None, values=None, errors=(), message=""):
+    name, defs = CARDS[kind]
+    rows = db.execute(f"SELECT * FROM {kind} ORDER BY id").fetchall()
+    body = "".join(
+        "<tr>"
+        + "".join(f"<td>{e(row[k])}</td>" for k, _ in defs)
+        + f'<td><a href="/cards?kind={kind}&id={row["id"]}">Редактировать</a></td></tr>'
+        for row in rows
+    )
+    table = (
+        '<div class="table-wrap"><table><thead><tr>'
+        + "".join(f"<th>{e(label)}</th>" for _, label in defs)
+        + "<th>Действия</th></tr></thead><tbody>"
+        + body
+        + "</tbody></table></div>"
+        if rows
+        else '<div class="empty">Нет записей. Добавьте первую.</div>'
+    )
+    values = values or {}
+    fields = []
+    for key, label in defs:
+        if key == "capacity_kg":
+            fields.append(
+                field(key, label, values.get(key, ""), "number", 'min="1" step="1"')
+            )
+        else:
+            input_type = "tel" if key == "phone" else "text"
+            fields.append(field(key, label, values.get(key, ""), input_type))
+    fields = "".join(fields)
+    hidden = f'<input type="hidden" name="kind" value="{kind}"><input type="hidden" name="id" value="{editing or ""}">'
+    delete = (
+        f"""<form class="delete-form" method="post" action="/cards/delete">{csrf(token)}{hidden}
+     <label><input type="checkbox" name="confirm" required> Подтверждаю удаление записи</label>
+     <button type="submit" class="danger">Удалить запись</button></form>"""
+        if editing
+        else ""
+    )
+    main = title_block(
+        "Справочники", name, "Справочник используется при планировании новых рейсов."
+    )
+    main += f"""{notice(message)}{alerts(errors)}<div class="card-split">
+      <section class="panel"><div class="panel-head"><h2>Записи справочника</h2></div>{table}</section>
+      <section class="panel form-panel"><h2>{"Редактирование записи" if editing else "Новая запись"}</h2>
+      <form method="post" action="/cards/save">{csrf(token)}{hidden}{fields}
+        <div class="form-actions">{button("Сохранить")}{f'<a href="/cards?kind={kind}">Отменить</a>' if editing else ""}</div>
+      </form>{delete}</section></div>"""
+    return shell(name, main, token, kind)
+
+
+def print_sheet(trip):
+    t = trip
+    fields = [
+        ("Заказчик", t["client"]),
+        ("Телефон заказчика", t["client_phone"]),
+        ("Водитель", t["driver"]),
+        ("Телефон водителя", t["driver_phone"]),
+        ("Удостоверение", t["driver_license"]),
+        ("Автомобиль", f"{t['model']} · {t['plate']}"),
+        ("Плановое отправление", dt(t["departure"])),
+        ("Плановое прибытие", dt(t["arrival"])),
+        ("Расстояние", number(t["distance_km"], "км")),
+        ("Масса груза", number(t["cargo_kg"], "кг")),
+        ("Статус", STATUS[t["status"]]),
+        ("Примечание", t["notes"] or "—"),
+    ]
+    pairs = "".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in fields)
+    # Неофициальный внутренний документ: все сведения подставляются из JOIN.
+    return document(
+        "Маршрутный лист",
+        f"""<body class="print-page"><main class="sheet">
+      <div class="sheet-tools"><a href="/trips">← К рейсам</a><button type="button" onclick="window.print()">Печать / PDF</button></div>
+      <div class="eyebrow">РЕЙС / Диспетчерская</div>
+      <h1>Маршрутный лист № Р-{t["id"]:04d}</h1><p>Внутренний документ перевозчика</p>
+      <div class="sheet-route">{e(t["origin"])} <span>→</span> {e(t["destination"])}</div>
+      <dl>{pairs}</dl><div class="signature">Диспетчер _____________________ <span>Водитель _____________________</span></div>
+      <div class="sheet-note">Учебный образец. Не заменяет обязательные транспортные документы.</div>
+      </main></body>""",
+    )
+
+
+class RejsServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address, db_path):
+        self.db_path = db_path
+        self.sessions = {}
+        self.login_nonces = {}
+        super().__init__(address, Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, data, status=200, headers=None, kind="text/html; charset=utf-8"):
+        raw = data.encode("utf-8") if isinstance(data, str) else data
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if raw:
+            self.wfile.write(raw)
+
+    def redir(self, path, headers=None):
+        self.send("", 303, {"Location": path, **(headers or {})})
+
+    def cookies(self):
+        try:
+            return SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return SimpleCookie()
+
+    def session(self):
+        cookie = self.cookies().get("reis_session")
+        if not cookie:
+            return None, None
+        token = cookie.value
+        session = self.server.sessions.get(token)
+        if not session or session[1] < time.monotonic():
+            self.server.sessions.pop(token, None)
+            return None, None
+        return token, session[0]
+
+    def render_login(self, error="", name="", status=200):
+        token = secrets.token_urlsafe(24)
+        now = time.monotonic()
+        for k, x in list(self.server.login_nonces.items()):
+            if x < now:
+                self.server.login_nonces.pop(k, None)
+        self.server.login_nonces[token] = now + 900
+        self.send(
+            login(token, error, name),
+            status,
+            {
+                "Set-Cookie": f"reis_login={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=900"
+            },
+        )
+
+    def form(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if (
+            not 0 < length <= 16_384
+            or self.headers.get_content_type() != "application/x-www-form-urlencoded"
+        ):
+            raise ValueError
+        return {
+            k: v[0]
+            for k, v in parse_qs(
+                self.rfile.read(length).decode("utf-8"),
+                keep_blank_values=True,
+                max_num_fields=40,
+            ).items()
+        }
+
+    def missing(self, token):
+        self.send(
+            shell(
+                "Страница не найдена",
+                title_block(
+                    "404 / РЕЙС",
+                    "Страница не найдена",
+                    "Вернитесь в рабочую область.",
+                    '<a class="btn" href="/">К обзору</a>',
+                ),
+                token,
+            ),
+            404,
+        )
+
+    def do_GET(self):
+        page = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(page.query, keep_blank_values=True).items()}
+        if page.path == "/assets/style.css":
+            return self.send(
+                (ROOT / "assets/style.css").read_bytes(), kind="text/css; charset=utf-8"
+            )
+        token, user = self.session()
+        if page.path == "/login":
+            return self.redir("/") if user else self.render_login()
+        if not user:
+            return self.redir("/login")
+        with connect(self.server.db_path) as db:
+            if page.path == "/":
+                return self.send(dashboard(db, token))
+            if page.path == "/trips":
+                return self.send(trip_list(db, q, token))
+            if page.path == "/trips/new":
+                return self.send(trip_form(db, token))
+            if page.path in {"/trips/edit", "/print"}:
+                row = db.execute(
+                    TRIP_SELECT + " WHERE t.id=?", (parse_id(q.get("id", "")),)
+                ).fetchone()
+                if not row:
+                    return self.missing(token)
+                return self.send(
+                    print_sheet(row)
+                    if page.path == "/print"
+                    else trip_form(db, token, dict(row), row["id"])
+                )
+            if page.path == "/cards" and q.get("kind") in CARDS:
+                kind = q["kind"]
+                idx = parse_id(q.get("id", ""))
+                row = (
+                    db.execute(f"SELECT * FROM {kind} WHERE id=?", (idx,)).fetchone()
+                    if idx
+                    else None
+                )
+                if q.get("id") and not row:
+                    return self.missing(token)
+                return self.send(
+                    cards_page(
+                        db,
+                        token,
+                        kind,
+                        idx,
+                        dict(row) if row else None,
+                        message=q.get("m", ""),
+                    )
+                )
+        self.missing(token)
+
+    def do_POST(self):
+        page = urlsplit(self.path).path
+        try:
+            data = self.form()
+        except ValueError:
+            return self.send(
+                "Некорректная форма.", 400, kind="text/plain; charset=utf-8"
+            )
+        token, user = self.session()
+        if page == "/login":
+            return self.post_login(data, user)
+        if not user:
+            return self.redir("/login")
+        if not hmac.compare_digest(token.encode(), data.get("csrf", "").encode()):
+            return self.send(
+                "Форма устарела. Обновите страницу.",
+                403,
+                kind="text/plain; charset=utf-8",
+            )
+        if page == "/logout":
+            self.server.sessions.pop(token, None)
+            return self.redir(
+                "/login",
+                {
+                    "Set-Cookie": "reis_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+                },
+            )
+        idx = parse_id(data.get("id", ""))
+        with connect(self.server.db_path) as db:
+            # Write lock prevents two concurrent dispatch requests from
+            # validating an identical resource slot and then saving both.
+            db.execute("BEGIN IMMEDIATE")
+            if page in {"/trips/save", "/trips/delete"}:
+                return self.write_trip(db, token, page, data, idx)
+            if page in {"/cards/save", "/cards/delete"} and data.get("kind") in CARDS:
+                return self.write_card(db, token, page, data, idx)
+        self.missing(token)
+
+    def post_login(self, data, user):
+        if user:
+            return self.redir("/")
+        cookie = self.cookies().get("reis_login")
+        login_token = data.get("csrf", "")
+        expiry = 0
+        if cookie and hmac.compare_digest(cookie.value.encode(), login_token.encode()):
+            expiry = self.server.login_nonces.pop(login_token, 0)
+        if expiry < time.monotonic():
+            return self.render_login("Форма устарела. Попробуйте ещё раз.", status=403)
+        username = data.get("username", "").strip()
+        with connect(self.server.db_path) as db:
+            row = db.execute(
+                "SELECT * FROM users WHERE username=?", (username,)
+            ).fetchone()
+        password = data.get("password", "")
+        if (
+            not row
+            or len(password) > 256
+            or not verify_password(password, row["password_hash"])
+        ):
+            return self.render_login("Неверный логин или пароль.", username, 401)
+        token = secrets.token_urlsafe(32)
+        self.server.sessions[token] = (username, time.monotonic() + SESSION_TTL)
+        return self.redir(
+            "/",
+            {
+                "Set-Cookie": f"reis_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"
+            },
+        )
+
+    def write_trip(self, db, token, page, data, idx):
+        row = (
+            db.execute("SELECT * FROM trips WHERE id=?", (idx,)).fetchone()
+            if idx
+            else None
+        )
+        if data.get("id") and not row:
+            return self.missing(token)
+        if page.endswith("/delete"):
+            if not row:
+                return self.missing(token)
+            if data.get("confirm") != "on":
+                return self.send(
+                    trip_form(
+                        db,
+                        token,
+                        dict(row),
+                        idx,
+                        ["Подтвердите удаление рейса флажком."],
+                    ),
+                    422,
+                )
+            db.execute("DELETE FROM trips WHERE id=?", (idx,))
+            db.commit()
+            return self.redir("/trips?" + urlencode({"m": "Рейс удалён."}))
+        clean, errs = validate_trip(db, data, idx)
+        if errs:
+            return self.send(trip_form(db, token, data, idx, errs), 422)
+        vals = [clean[k] for k in TRIP_FIELDS]
+        if idx:
+            db.execute(
+                "UPDATE trips SET "
+                + ",".join(k + "=?" for k in TRIP_FIELDS)
+                + " WHERE id=?",
+                (*vals, idx),
+            )
+        else:
+            db.execute(
+                "INSERT INTO trips("
+                + ",".join(TRIP_FIELDS)
+                + ") VALUES ("
+                + ",".join("?" * len(TRIP_FIELDS))
+                + ")",
+                vals,
+            )
+        db.commit()
+        return self.redir("/trips?" + urlencode({"m": "Рейс сохранён."}))
+
+    def write_card(self, db, token, page, data, idx):
+        kind = data["kind"]
+        row = (
+            db.execute(f"SELECT * FROM {kind} WHERE id=?", (idx,)).fetchone()
+            if idx
+            else None
+        )
+        if data.get("id") and not row:
+            return self.missing(token)
+        if page.endswith("/delete"):
+            if not row:
+                return self.missing(token)
+            if data.get("confirm") != "on":
+                return self.send(
+                    cards_page(
+                        db,
+                        token,
+                        kind,
+                        idx,
+                        dict(row),
+                        ["Подтвердите удаление записи флажком."],
+                    ),
+                    422,
+                )
+            try:
+                db.execute(f"DELETE FROM {kind} WHERE id=?", (idx,))
+            except sqlite3.IntegrityError:
+                return self.send(
+                    cards_page(
+                        db,
+                        token,
+                        kind,
+                        idx,
+                        dict(row),
+                        [
+                            "Запись используется в рейсе. Сначала переназначьте её в связанных рейсах."
+                        ],
+                    ),
+                    409,
+                )
+            db.commit()
+            return self.redir(
+                "/cards?" + urlencode({"kind": kind, "m": "Запись удалена."})
+            )
+        clean, errs = validate_card(db, kind, data, idx)
+        if errs:
+            return self.send(cards_page(db, token, kind, idx, data, errs), 422)
+        keys = list(clean)
+        vals = [clean[key] for key in keys]
+        try:
+            if idx:
+                db.execute(
+                    f"UPDATE {kind} SET "
+                    + ",".join(k + "=?" for k in keys)
+                    + " WHERE id=?",
+                    (*vals, idx),
+                )
+            else:
+                db.execute(
+                    f"INSERT INTO {kind}("
+                    + ",".join(keys)
+                    + ") VALUES ("
+                    + ",".join("?" * len(keys))
+                    + ")",
+                    vals,
+                )
+        except sqlite3.IntegrityError:
+            return self.send(
+                cards_page(
+                    db,
+                    token,
+                    kind,
+                    idx,
+                    data,
+                    [
+                        "Такой регистрационный номер уже есть. Укажите уникальное значение."
+                    ],
+                ),
+                409,
+            )
+        db.commit()
+        return self.redir(
+            "/cards?" + urlencode({"kind": kind, "m": "Запись сохранена."})
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Рейс — локальная диспетчерская система"
+    )
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--db", type=Path, default=ROOT / "reis.sqlite3")
+    parser.add_argument(
+        "--no-demo", action="store_true", help="Создать пустой справочник в новой БД"
+    )
+    args = parser.parse_args()
+    setup(args.db, not args.no_demo)
+    with RejsServer(("127.0.0.1", args.port), args.db) as server:
+        print(f"Рейс · http://127.0.0.1:{server.server_port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
