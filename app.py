@@ -696,7 +696,7 @@ def print_sheet(trip):
         ("Примечание", t["notes"] or "—"),
     ]
     pairs = "".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in fields)
-    # Неофициальный внутренний документ: все сведения подставляются из JOIN.
+    # Для маршрутного листа берём данные из рейса и связанных справочников.
     return document(
         "Маршрутный лист",
         f"""<body class="print-page"><main class="sheet">
@@ -882,8 +882,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         idx = parse_id(data.get("id", ""))
         with connect(self.server.db_path) as db:
-            # Write lock prevents two concurrent dispatch requests from
-            # validating an identical resource slot and then saving both.
+            # Проверяем занятость и сохраняем рейс в одной транзакции, чтобы избежать двойного назначения.
             db.execute("BEGIN IMMEDIATE")
             if page in {"/trips/save", "/trips/delete"}:
                 return self.write_trip(db, token, page, data, idx)
