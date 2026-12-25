@@ -1112,12 +1112,16 @@ textarea {
   .opening .route-lines {position:absolute;width:min(64vw,54vh,600px);height:auto;pointer-events:none;stroke-width:1.55}
   .opening .north {top:0;left:0}
   .opening .south {bottom:0;right:0;transform:rotate(180deg)}
-  .runners path {stroke-dasharray:20 120;animation:routeRun 1.36s ease-in-out both;stroke-width:2.5}
-  .runners path:nth-child(2) {animation-delay:.13s;stroke-width:1.6;stroke-dasharray:12 120;opacity:.62}
-  .runners path:nth-child(3) {animation-delay:.24s;stroke-width:1.5;stroke-dasharray:9 120;opacity:.45}
-  .south .runners {opacity:.78}
-  .south .runners path {animation-direction:reverse;animation-duration:1.48s}
-  @keyframes routeRun {from{stroke-dashoffset:21}to{stroke-dashoffset:-101}}
+  .runners path {stroke-width:2.4;animation-name:routeRun;animation-iteration-count:infinite;animation-timing-function:linear}
+  .runners path:nth-child(2) {stroke-width:1.75;opacity:.65}
+  .runners path:nth-child(3) {stroke-width:1.65;opacity:.55}
+  .north .runners path:nth-child(1) {stroke-dasharray:18 112;animation-duration:1.92s;animation-delay:-.21s}
+  .north .runners path:nth-child(2) {stroke-dasharray:11 119;animation-duration:1.31s;animation-delay:-.89s;animation-direction:reverse}
+  .north .runners path:nth-child(3) {stroke-dasharray:23 107;animation-duration:2.56s;animation-delay:-1.19s}
+  .south .runners path:nth-child(1) {stroke-dasharray:16 114;animation-duration:2.19s;animation-delay:-1.43s;animation-direction:reverse}
+  .south .runners path:nth-child(2) {stroke-dasharray:9 121;animation-duration:1.63s;animation-delay:-.52s}
+  .south .runners path:nth-child(3) {stroke-dasharray:21 109;animation-duration:2.83s;animation-delay:-.46s;animation-direction:reverse}
+  @keyframes routeRun {from{stroke-dashoffset:24}to{stroke-dashoffset:-106}}
   @media (max-aspect-ratio:3/4) {.opening .route-lines {width:75vw}}
   .opening span {color:#a7dbc8}
   @keyframes mark {

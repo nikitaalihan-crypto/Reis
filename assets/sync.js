@@ -107,13 +107,20 @@ function showOpening(){
     opening.className='opening';
     opening.setAttribute('aria-hidden','true');
     opening.innerHTML='<div><svg viewBox="0 0 84 84" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path pathLength="100" d="M12 71L68 15M23 15H68V60"/></svg><strong>Рейс<span>.</span></strong></div>';
-    const routes=[
-        'M-8 193 H34 Q55 193 68 180 L139 109 Q153 95 175 95 H232 Q254 95 269 80 L298 51 Q310 39 310 20 V-8',
-        'M-8 157 H31 Q46 157 58 145 L119 84 Q136 67 156 67 H196 Q211 67 223 55 L286 -8',
-        'M-8 222 H57 Q71 222 80 213 L157 136 Q170 123 188 123 H248 Q263 123 274 112 L348 38'
-    ];
-    const tracks=routes.map(d=>`<path d="${d}" pathLength="100"/>`).join('');
-    for(const corner of ['north','south']){
+    const routes={
+        north:[
+            'M-8 177 C103 191 68 87 169 91 S276 65 298 -9',
+            'M-8 125 C53 140 70 53 131 55 S206 53 233 -9',
+            'M-8 223 C118 237 112 121 201 131 S325 96 337 -9'
+        ],
+        south:[
+            'M-8 146 C75 186 121 138 133 89 S191 44 227 -9',
+            'M-8 98 C91 138 60 41 139 -9',
+            'M-8 205 C96 229 144 186 178 122 S290 101 320 -9'
+        ]
+    };
+    for(const [corner,paths] of Object.entries(routes)){
+        const tracks=paths.map(d=>`<path d="${d}" pathLength="100"/>`).join('');
         opening.insertAdjacentHTML('beforeend',`<svg class="route-lines ${corner}" viewBox="0 0 340 240" fill="none" stroke="currentColor" stroke-linecap="round"><g opacity=".14">${tracks}</g><g class="runners">${tracks}</g></svg>`);
     }
     const close=()=>{opening.remove();document.removeEventListener('keydown',close)};
