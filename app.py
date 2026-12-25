@@ -455,7 +455,7 @@ def document(title, body):
     return (
         '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<script>try{{document.documentElement.dataset.theme=localStorage.reisTheme||"dark"}}catch{{}}</script><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><meta name="theme-color" content="#172738"><meta name="apple-mobile-web-app-capable" content="yes"><script defer src="/sync.js?v=7"></script><title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css?v=9"></head>{body}</html>'
+        f'<script>try{{document.documentElement.dataset.theme=localStorage.reisTheme||"dark"}}catch{{}}</script><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><meta name="theme-color" content="#172738"><meta name="apple-mobile-web-app-capable" content="yes"><script defer src="/sync.js?v=7"></script><title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css?v=10"></head>{body}</html>'
     )
 
 

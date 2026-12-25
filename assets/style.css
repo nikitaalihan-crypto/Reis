@@ -1167,3 +1167,32 @@ textarea {
   .stats span {display:flex;flex-direction:column;gap:3px}
   .stats strong {margin:0}
 }
+@media screen {
+  body.login {
+    --login-trails:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 460' fill='none' stroke='%2375cdb1' stroke-width='2'%3E%3Cg opacity='.24'%3E%3Cpath d='M-10 290C182 290 80 96 320 96S504 28 540-20M-10 351C195 351 151 146 340 146S555 87 604-10M-10 216C105 216 85 48 258 48S430 14 460-10M-10 422C243 422 187 198 382 198S612 118 666 64'/%3E%3C/g%3E%3Cpath opacity='.7' d='M-10 290C182 290 80 96 320 96S504 28 540-20' stroke-dasharray='64 900' stroke-dashoffset='-146' stroke-linecap='round' stroke-width='3'/%3E%3Ccircle cx='320' cy='96' r='5' fill='%2393d4be' stroke='none'/%3E%3Ccircle cx='320' cy='96' r='12' opacity='.35'/%3E%3C/svg%3E");
+    position:relative;isolation:isolate;
+    background:radial-gradient(ellipse at 18% 0%,#203d40,transparent 58%),linear-gradient(148deg,#131e28,#101a21 58%,#183234);
+  }
+  :root[data-theme=light] body.login {background:linear-gradient(135deg,#d4e9e3,#f3f6f7 52%,#deebe9)}
+  body.login::before,body.login::after {content:"";position:absolute;pointer-events:none;z-index:-1;width:min(56vw,830px);aspect-ratio:640/460;background:var(--login-trails) no-repeat center/contain}
+  body.login::before {left:0;top:0}
+  body.login::after {right:0;bottom:0;transform:rotate(180deg)}
+  .login-wrap {box-shadow:0 24px 70px #05151e38,0 0 0 1px #85b7b62b}
+  .login-cover {background:linear-gradient(155deg,#1b3741,#132731 64%,#123038)}
+  .login-content {background:var(--white)}
+}
+@media screen and (max-width:980px) {
+  body.login {padding:clamp(14px,4vw,36px);align-items:center;min-height:100dvh}
+  body.login::before,body.login::after {width:min(88vw,560px)}
+  .login-wrap {width:min(100%,480px);min-height:0;border-radius:20px}
+  .login-cover {min-height:0;padding:16px 21px;position:relative;overflow:hidden}
+  .login-cover::after {content:"";position:absolute;inset:0;background:var(--login-trails) no-repeat left top/80% auto;transform:rotate(180deg);pointer-events:none}
+  .login-cover .cover-copy {display:none}
+  .login-content {padding:clamp(16px,4vw,26px)}
+  .login-content h2 {font-size:clamp(21px,5.8vw,26px)}
+}
+@media screen and (max-width:390px) {
+  body.login {padding:10px}
+  .login-content .demo .tiles button {padding:8px;font-size:13px}
+  .login-content .demo .tiles button>span {overflow-wrap:anywhere}
+}
