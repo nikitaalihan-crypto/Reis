@@ -107,6 +107,15 @@ function showOpening(){
     opening.className='opening';
     opening.setAttribute('aria-hidden','true');
     opening.innerHTML='<div><svg viewBox="0 0 84 84" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path pathLength="100" d="M12 71L68 15M23 15H68V60"/></svg><strong>Рейс<span>.</span></strong></div>';
+    const routes=[
+        'M-8 193 H34 Q55 193 68 180 L139 109 Q153 95 175 95 H232 Q254 95 269 80 L298 51 Q310 39 310 20 V-8',
+        'M-8 157 H31 Q46 157 58 145 L119 84 Q136 67 156 67 H196 Q211 67 223 55 L286 -8',
+        'M-8 222 H57 Q71 222 80 213 L157 136 Q170 123 188 123 H248 Q263 123 274 112 L348 38'
+    ];
+    const tracks=routes.map(d=>`<path d="${d}" pathLength="100"/>`).join('');
+    for(const corner of ['north','south']){
+        opening.insertAdjacentHTML('beforeend',`<svg class="route-lines ${corner}" viewBox="0 0 340 240" fill="none" stroke="currentColor" stroke-linecap="round"><g opacity=".14">${tracks}</g><g class="runners">${tracks}</g></svg>`);
+    }
     const close=()=>{opening.remove();document.removeEventListener('keydown',close)};
     opening.onclick=close;
     document.addEventListener('keydown',close);
