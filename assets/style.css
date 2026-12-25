@@ -1196,3 +1196,13 @@ textarea {
   .login-content .demo .tiles button {padding:8px;font-size:13px}
   .login-content .demo .tiles button>span {overflow-wrap:anywhere}
 }
+
+@media screen {
+  .assignment-progress,.needs-value {--hint:#89500a;--edge:#bf7920;--wash:#fff7e7}
+  :root:not([data-theme=light]) :is(.assignment-progress,.needs-value) {--hint:#f1c587;--edge:#cb9857;--wash:#352f27}
+  .assignment-progress {margin:0 0 16px;font-weight:600;color:var(--hint)}
+  .assignment-progress.complete {color:var(--green-ink)}
+  .needs-value {color:var(--hint)}
+  .form-grid .needs-value :is(input,select) {border-color:var(--edge);background-color:var(--wash);box-shadow:inset 3px 0 var(--edge)}
+  .form-grid .needs-value :is(input,select):focus {outline:2px solid var(--edge);outline-offset:2px}
+}

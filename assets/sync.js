@@ -134,3 +134,30 @@ function showOpening(){
     setTimeout(close,2900);
 }
 showOpening();
+
+// Highlight outstanding fields only when turning a request into a trip.
+const assignment=document.querySelector('form[action="/trips/save"] input[name="request_id"]')?.form;
+if(assignment){
+    const inputs=[...assignment.querySelectorAll('.form-grid input, .form-grid select')];
+    const summary=document.createElement('p');
+    summary.className='assignment-progress';
+    summary.setAttribute('role','status');
+    assignment.prepend(summary);
+    for(const input of inputs)input.required=true;
+    function updateAssignment(){
+        let missing=0;
+        for(const input of inputs){
+            const empty=!input.value.trim();
+            if(empty)missing++;
+            input.closest('label').classList.toggle('needs-value',empty);
+            if(input.type==='text')input.setCustomValidity(empty?'Заполните поле.':'');
+        }
+        const text=missing?'Осталось заполнить полей: '+missing:'Все обязательные поля заполнены';
+        if(summary.textContent!==text)summary.textContent=text;
+        summary.classList.toggle('complete',!missing);
+    }
+    assignment.addEventListener('input',updateAssignment);
+    assignment.addEventListener('change',updateAssignment);
+    window.addEventListener('pageshow',updateAssignment);
+    updateAssignment();
+}
