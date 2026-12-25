@@ -491,9 +491,17 @@ def shell(title, main, token, active=""):
     )
 
 
-def login(token, error="", name="", accounts=()):
+def login(token, error="", name="", accounts=(), signup=None):
+    registering = signup is not None
+    extra_fields = ""
+    if registering:
+        extra_fields = field("name", "Имя или организация", signup.get("name",""), extra='maxlength="100" required')
+        extra_fields += field("phone", "Телефон", signup.get("phone",""), "tel", 'maxlength="24" autocomplete="tel" required')
+    link = '<a href="/login">Войти</a>' if registering else '<a href="/register">Зарегистрироваться</a>'
+    password_attrs = 'autocomplete="new-password" minlength="8" maxlength="256" required' if registering else 'autocomplete="current-password" required'
+
     return document(
-        "Вход",
+        "Регистрация" if registering else "Вход",
         f"""<body class="login"><main class="login-wrap">
       <section class="login-cover"><a class="brand" href="/"><span>↗</span>Рейс<span class="brand-period">.</span></a>
       <div class="cover-copy">
@@ -503,12 +511,14 @@ def login(token, error="", name="", accounts=()):
       <g stroke="currentColor" opacity=".22" stroke-width="1.5"><path d="M0 72H116L170 18H350L440 108H460M92 154L152 94H340L434 0M0 130H62L192 0M312 154L456 10M212 0V154M252 0V154M40 0L172 132H308L440 0M0 36H460M34 0V154M392 0V154"/></g>
       <path d="M36 112H106Q116 112 124 104L170 58Q178 50 188 50H260Q270 50 278 58L308 88Q316 96 326 96H348Q358 96 366 88L422 32" stroke="#9de4c8" stroke-linecap="round" stroke-width="4"/>
       <circle cx="36" cy="112" r="7" stroke="#9de4c8" stroke-width="4" fill="#13232d"/><circle cx="422" cy="32" r="16" fill="#9de4c8" opacity=".2"/><circle cx="422" cy="32" r="7" fill="#9de4c8"/></svg></section>
-      <section class="login-content"><div><button type="button" class="theme-switch" aria-label="Сменить тему" title="Сменить тему">◐</button><h2>Вход в систему</h2>
+      <section class="login-content"><div><button type="button" class="theme-switch" aria-label="Сменить тему" title="Сменить тему">◐</button><h2>{"Регистрация" if registering else "Вход в систему"}</h2>
       {alerts([error] if error else [])}
-      <form method="post" action="/login">{csrf(token)}
+      <form method="post" action="/{'register' if registering else 'login'}">{csrf(token)}{extra_fields}
       {field("username", "Логин", name, extra='autocomplete="username" required')}
-      {field("password", "Пароль", kind="password", extra='autocomplete="current-password" required')}
-      {button("Войти")}</form>{demo_panel(token, accounts)}</div></section>
+      {field("password", "Пароль от 8 символов" if registering else "Пароль", kind="password", extra=password_attrs)}
+      {button("Создать кабинет клиента" if registering else "Войти")}</form>
+      <p>{"Уже есть аккаунт?" if registering else "Нет аккаунта?"} {link}</p>
+      {"" if registering else demo_panel(token, accounts)}</div></section>
       </main></body>""",
     )
 
@@ -953,7 +963,7 @@ class Handler(BaseHTTPRequestHandler):
             return None, None
         return token, session[0]
 
-    def render_login(self, error="", name="", status=200):
+    def render_login(self, error="", name="", status=200, signup=None):
         token = secrets.token_urlsafe(24)
         now = time.monotonic()
         for k, x in list(self.server.login_nonces.items()):
@@ -965,7 +975,7 @@ class Handler(BaseHTTPRequestHandler):
             with connect(self.server.db_path) as db:
                 accounts = db.execute("SELECT username,role FROM users WHERE enabled=1 ORDER BY id").fetchall()
         self.send(
-            login(token, error, name, accounts),
+            login(token, error, name, accounts, signup),
             status,
             {
                 "Set-Cookie": f"reis_login_{self.server.server_port}_{token}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=900"
@@ -1044,6 +1054,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.paired():
             return self.pairing()
         token, user = self.session()
+        if page.path == "/register":
+            return self.render_login(signup={})
         if page.path == "/login":
             return self.redir("/") if user else self.render_login()
         if not user:
@@ -1129,6 +1141,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.paired():
             return self.denied()
         token, user = self.session()
+        if page == "/register":
+            return self.post_login(data, user, registering=True)
         if page == "/login":
             return self.post_login(data, user)
         if not user:
@@ -1217,8 +1231,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.write_card(db, token, page, data, idx)
         self.missing(token)
 
-    def post_login(self, data, user):
-        if user:
+    def post_login(self, data, user, registering=False):
+        if user and not registering:
             return self.redir("/")
         login_token = data.get("csrf", "")
         cookie = self.cookies().get(f"reis_login_{self.server.server_port}_{login_token}")
@@ -1228,6 +1242,26 @@ class Handler(BaseHTTPRequestHandler):
         if expiry < time.monotonic():
             return self.render_login("Форма устарела. Попробуйте ещё раз.", status=403)
         username = data.get("username", "").strip()
+        if registering:
+            def reject(message):
+                return self.render_login(message, username, 422, data)
+            name = data.get("name","").strip()
+            phone = data.get("phone","").strip()
+            password = data.get("password","")
+            if not 1 <= len(name) <= 100 or not re.fullmatch(r"[+0-9 ()-]{7,24}",phone) or not 7 <= sum(c.isdigit() for c in phone) <= 15:
+                return reject("Укажите имя и телефон с кодом города или оператора.")
+            if not re.fullmatch(r"[A-Za-zА-Яа-яЁё0-9_.-]{3,40}",username) or username.casefold() in ROLES:
+                return reject("Выберите другой логин от 3 до 40 символов без пробелов.")
+            if not 8 <= len(password) <= 256 or not password.strip():
+                return reject("Пароль должен содержать от 8 до 256 символов.")
+            digest = password_hash(password)
+            with connect(self.server.db_path) as db:
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("SELECT 1 FROM users WHERE fold(username)=?",(username.casefold(),)).fetchone():
+                    return reject("Этот логин уже занят.")
+                client_id = db.execute("INSERT INTO clients(name,phone) VALUES(?,?)",(name,phone)).lastrowid
+                db.execute("INSERT INTO users(username,password_hash,role,client_id) VALUES(?,?,'client',?)",(username,digest,client_id))
+            return self.start_session(username, "client")
         with connect(self.server.db_path) as db:
             row = db.execute(
                 "SELECT * FROM users WHERE username=?", (username,)
@@ -1242,10 +1276,13 @@ class Handler(BaseHTTPRequestHandler):
             or not verify_password(password, row["password_hash"])
         ):
             return self.render_login("Неверный логин или пароль.", username, 401)
+        return self.start_session(username, row["role"])
+
+    def start_session(self, username, role):
         token = secrets.token_urlsafe(32)
         self.server.sessions[token] = (username, time.monotonic() + SESSION_TTL)
         return self.redir(
-            "/admin" if row["role"] == "admin" else "/",
+            "/admin" if role == "admin" else "/",
             {
                 "Set-Cookie": f"reis_session_{self.server.server_port}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}"
             },
