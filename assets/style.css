@@ -1107,8 +1107,8 @@ textarea {
   .opening {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;cursor:pointer;background:#1c252c;color:#a7dbc8;contain:strict;will-change:opacity;animation:leaveIntro .38s 1.887s both}
   .opening>div {display:flex;align-items:center;gap:.22em;font-size:clamp(54px,9vw,100px)}
   .opening>div svg,.opening strong {will-change:transform,opacity}
-  .opening>div svg {width:1em;height:1em;animation:mark .76s cubic-bezier(.25,.68,.26,1) both}
-  .opening strong {font-weight:650;letter-spacing:-.06em;line-height:1;color:#e8f0f1;animation:word .49s .38s both}
+  .opening>div svg {width:1em;height:1em;animation:mark .76s cubic-bezier(.25,.68,.26,1) both,foldMark .437s 1.45s ease-in-out forwards}
+  .opening strong {font-weight:650;letter-spacing:-.06em;line-height:1;color:#e8f0f1;animation:word .49s .38s both,foldWord .4s 1.37s ease-in-out forwards}
   .opening .route-lines {position:absolute;width:min(64vw,54vh,600px);height:auto;pointer-events:none;stroke-width:1.55}
   .opening .north {top:0;left:0}
   .opening .south {bottom:0;right:0;transform:rotate(180deg)}
@@ -1130,6 +1130,14 @@ textarea {
     to {opacity:1;transform:translate3d(0,0,0)}
   }
   @keyframes word {from{opacity:0;transform:translate3d(-.12em,0,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+  @keyframes foldWord {
+    from {opacity:1;transform:translate3d(0,0,0) scaleX(1)}
+    to {opacity:0;transform:translate3d(-.14em,0,0) scaleX(.04)}
+  }
+  @keyframes foldMark {
+    from {transform:translate3d(0,0,0)}
+    to {transform:translate3d(1.13em,0,0)}
+  }
   @keyframes leaveIntro {from{opacity:1}to{opacity:0}}
   .login-cover {background:linear-gradient(145deg,#172e3b,#11202b 70%);gap:30px}
   .route-art {width:100%;color:#86c2bf}
