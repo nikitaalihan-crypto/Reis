@@ -1009,3 +1009,74 @@ textarea {
     #sync {max-width:60px;font-size:10px}
 }
 
+/* Touch layout */
+@media screen and (max-width:620px) {
+  .login {padding:0;align-items:start;background:var(--white)}
+  .login-wrap {border-radius:0;box-shadow:none;min-height:100dvh}
+  .login-cover {padding:16px 20px;min-height:0}
+  .cover-copy,.cover-foot,.login-content .eyebrow,.title .eyebrow {display:none}
+  .login-content {padding:20px;display:block}
+  .login-content h2 {margin:0;font-size:25px}
+  .login-content>div>p {margin:6px 0}
+  .login-content button,.tiles button {min-height:46px}
+  .demo {margin-top:20px}
+  .demo .tiles {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .demo .tiles small {display:block;margin:2px 0 0}
+  .demo .tiles button {margin:0;line-height:1.3}
+  .sidebar {padding:14px 14px 10px}
+  .sidebar .brand {height:36px;font-size:22px}
+  .sidebar nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-top:12px}
+  .sidebar nav:has(a:nth-child(3)) {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sidebar nav a {justify-content:center;padding:4px 0;font-size:13px;min-height:41px}
+  .sidebar nav a:nth-child(7) {grid-column:1/-1}
+  .sidebar nav a.selected {box-shadow:inset 0 -2px var(--green)}
+  .top {position:absolute;top:10px;right:14px;padding:0;gap:12px;background:transparent;border:0;color:#dce4e7}
+  .top>span:first-child {display:none}
+  .top form {gap:10px}
+  .top .theme-switch {height:38px;width:38px}
+  #sync {font-size:12px;max-width:68px}
+  #sync[data-live=yes] {color:#abd4bf}
+  .workspace>main {padding:18px 14px}
+  .title h1 {font-size:clamp(22px,6vw,27px);line-height:1.2}
+  .title p {margin:6px 0 2px}
+  .title .btn,.form-actions>*,.delete-form button,.form-panel form>button {width:100%;min-height:46px}
+  .workspace .tiles {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .tile {min-height:78px;padding:12px}
+  .tile strong {font-size:23px}
+  .stats {justify-content:space-between;font-size:12px;padding:12px 0 16px}
+  .stats b {display:none}
+  .stats strong {color:var(--green-ink)}
+  .panel-head {padding:12px 14px}
+  .panel-head h2 {font-size:16px}
+  .filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:14px}
+  .filters label {grid-column:1/-1}
+  .table-wrap table,.table-wrap tbody {display:block;min-width:0;width:100%}
+  .table-wrap thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .table-wrap tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:10px;padding:16px 14px;border-top:1px solid var(--line)}
+  .table-wrap td {display:block;padding:0;border:0;overflow-wrap:anywhere;white-space:normal;grid-column:1/-1}
+  .table-wrap td:first-child {font-weight:600;font-size:15px}
+  .table-wrap tr:has(.mono) td:first-child {grid-area:1/1;font-size:13px;color:var(--sub)}
+  .table-wrap tr:has(.mono) td:nth-child(5) {grid-area:1/2;text-align:right}
+  .table-wrap tr:has(.mono) td:nth-child(2) b {font-size:17px}
+  .table-wrap tr:has(.mono) td:nth-child(3) {grid-area:3/1}
+  .table-wrap tr:has(.mono) td:nth-child(4) {grid-area:3/2;text-align:right}
+  .table-wrap td.tr-actions {display:flex;gap:8px}
+  .table-wrap td a {display:flex;flex:1;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:9px;min-height:44px;font-size:14px;margin:0;font-weight:600}
+  .item,.form-panel,.journey {padding-inline:14px}
+  .journey h2 {font-size:19px}
+  .journey .item {padding-inline:0}
+  .journey .item>span:first-child,.journey form,.journey button {width:100%}
+  .item button,.decision summary {min-height:44px}
+  .item {overflow-wrap:break-word}
+  .item>* {max-width:100%;min-width:0;overflow-wrap:anywhere}
+  input:not([type=checkbox]),textarea,select {min-width:0;max-width:100%;font-size:16px}
+  .sheet dl {grid-template-columns:42% 58%}
+}
+@media screen and (max-width:359px) {
+  .demo .tiles {grid-template-columns:1fr}
+  .demo .tiles small {display:inline;margin-left:8px}
+  .sidebar nav a {font-size:12px}
+  .top {gap:6px;right:10px}
+  .top form {gap:5px}
+  .panel-head h2 {font-size:15px}
+}
