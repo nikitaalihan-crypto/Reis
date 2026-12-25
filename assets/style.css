@@ -1079,3 +1079,27 @@ textarea {
   .top form {gap:5px}
   .panel-head h2 {font-size:15px}
 }
+@media screen and (max-width:620px) {
+  input:not([type=checkbox]):not([type=radio]),select,textarea {font-size:16px;min-height:48px}
+  .login-content form label {font-size:14px}
+  .login-content button:not(.theme-switch) {min-height:50px;font-size:16px}
+  .login-content .theme-switch,.top .theme-switch {width:44px;height:44px;min-height:44px}
+  .demo .tiles {gap:10px}
+  .login-content .demo .tiles button {min-height:62px;padding:10px;font-size:14px;align-items:center}
+  .demo .tiles small,.item small,.tile>span,.stats {font-size:13px}
+  .demo p {margin:6px 0 14px}
+  .sidebar .brand {height:44px}
+  .top {top:14px;min-height:44px}
+  .top form button,.sidebar nav a,.table-wrap .btn {min-height:44px}
+  .sidebar nav a:only-child {grid-column:1/-1}
+  .sidebar nav {margin-top:8px}
+  .sidebar {border-bottom:1px solid #354550}
+  .table-wrap td,.item,.journey {overflow-wrap:anywhere}
+  button:active,.btn:active,.sidebar nav a:active {filter:brightness(.88)}
+  :focus-visible {outline:2px solid #539e91;outline-offset:2px}
+  input,select,textarea {scroll-margin-block:24px}
+}
+@media screen and (max-width:359px) {
+  .login-content .demo .tiles button {min-height:48px}
+  .stats {font-size:12px}
+}
