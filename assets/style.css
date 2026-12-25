@@ -1104,12 +1104,12 @@ textarea {
   .stats {font-size:12px}
 }
 @media screen {
-  .opening {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;cursor:pointer;background:radial-gradient(ellipse at 42% 50%,#163439,#0d1822 64%);color:#aff0d2;contain:strict;will-change:opacity;animation:leaveIntro .32s 1.32s both}
+  .opening {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;cursor:pointer;background:#1c252c;color:#a7dbc8;contain:strict;will-change:opacity;animation:leaveIntro .32s 1.32s both}
   .opening>div {display:flex;align-items:center;gap:.22em;font-size:clamp(54px,9vw,100px)}
   .opening svg,.opening strong {will-change:transform,opacity}
   .opening svg {width:1em;height:1em;animation:mark .76s cubic-bezier(.25,.68,.26,1) both}
-  .opening strong {font-weight:650;letter-spacing:-.06em;line-height:1;color:#f5fbfa;animation:word .49s .38s both}
-  .opening span {color:#aff0d2}
+  .opening strong {font-weight:650;letter-spacing:-.06em;line-height:1;color:#e8f0f1;animation:word .49s .38s both}
+  .opening span {color:#a7dbc8}
   @keyframes mark {
     from {opacity:0;transform:translate3d(.84em,.28em,0) scale(.8)}
     38% {opacity:1;transform:translate3d(1.13em,0,0)}
