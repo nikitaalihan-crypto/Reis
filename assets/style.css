@@ -986,20 +986,19 @@ textarea {
         color-scheme:dark;--paper:#171d22;--white:#232c33;--nav:#1c252c;--line:#36434c;
         --green:#9dc8b6;--green-ink:#a0cebc;--slate:#303f50;--ink:#dce4e7;--sub:#aab8bf
     }
-    :root:not([data-theme=light]) {
-        & a:not(.brand,.btn,.sidebar a),& .eyebrow {color:var(--green-ink)}
-        & .top,& .tile>span,& .stats,& td small,& th,& .sheet dt,& input::placeholder {color:var(--sub)}
-        & .stats b,& td,& .badge,& .tiles button {color:var(--ink)}
-        & th,& .badge.done,& .tiles button,& .outline:hover {background:#2c3841}
-        & input,& select,& textarea {background:#1b232a}
-        & input,& select,& textarea,& .outline,& .tiles button {border-color:#41505b}
-        & .tiles button:hover,& .tiles button:focus-visible {background:#354a47}
-        & .badge.active,& .notice,& .sheet-route {background:#273e39;color:#abd4bf;border-color:#41655c}
-        & .badge.cancelled,& .alerts,& .danger {background:#422f37;color:#f2b7bd;border-color:#714c55}
-        & .danger:hover {background:#593943}
-        & .decision summary,& .closed,& #sync[data-live=no] {color:#ecabb1}
-        & .brand,& .login-cover {color:var(--ink)}
-    }
+    :root:not([data-theme=light]) a:not(.brand,.btn,.sidebar a),:root:not([data-theme=light]) .eyebrow {color:var(--green-ink)}
+    :root:not([data-theme=light]) .top,:root:not([data-theme=light]) .tile>span,:root:not([data-theme=light]) .stats,:root:not([data-theme=light]) td small,:root:not([data-theme=light]) th,:root:not([data-theme=light]) .sheet dt,:root:not([data-theme=light]) input::placeholder {color:var(--sub)}
+    :root:not([data-theme=light]) .stats b,:root:not([data-theme=light]) td,:root:not([data-theme=light]) .badge,:root:not([data-theme=light]) .tiles button {color:var(--ink)}
+    :root:not([data-theme=light]) th,:root:not([data-theme=light]) .badge.done,:root:not([data-theme=light]) .tiles button,:root:not([data-theme=light]) .outline:hover {background:#2c3841}
+    :root:not([data-theme=light]) input,:root:not([data-theme=light]) select,:root:not([data-theme=light]) textarea {background:#1b232a}
+    :root:not([data-theme=light]) input,:root:not([data-theme=light]) select,:root:not([data-theme=light]) textarea,:root:not([data-theme=light]) .outline,:root:not([data-theme=light]) .tiles button {border-color:#41505b}
+    :root:not([data-theme=light]) .tiles button:hover,:root:not([data-theme=light]) .tiles button:focus-visible {background:#354a47}
+    :root:not([data-theme=light]) .badge.active,:root:not([data-theme=light]) .notice,:root:not([data-theme=light]) .sheet-route {background:#273e39;color:#abd4bf;border-color:#41655c}
+    :root:not([data-theme=light]) .badge.cancelled,:root:not([data-theme=light]) .alerts,:root:not([data-theme=light]) .danger {background:#422f37;color:#f2b7bd;border-color:#714c55}
+    :root:not([data-theme=light]) .danger:hover {background:#593943}
+    :root:not([data-theme=light]) .decision summary,:root:not([data-theme=light]) .closed,:root:not([data-theme=light]) #sync[data-live=no] {color:#ecabb1}
+    :root:not([data-theme=light]) .brand,:root:not([data-theme=light]) .login-cover {color:var(--ink)}
+
 }
 @media(max-width:620px){
     .decision,.decision details {width:100%;min-width:0}
