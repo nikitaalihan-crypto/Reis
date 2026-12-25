@@ -1184,7 +1184,7 @@ textarea {
 @media screen and (max-width:980px) {
   body.login {padding:clamp(14px,4vw,36px);align-items:center;min-height:100dvh}
   body.login::before,body.login::after {width:min(88vw,560px)}
-  .login-wrap {width:min(100%,480px);min-height:0;border-radius:20px}
+  .login-wrap {display:block;width:min(100%,480px);min-height:0;border-radius:20px}
   .login-cover {min-height:0;padding:16px 21px;position:relative;overflow:hidden}
   .login-cover::after {content:"";position:absolute;inset:0;background:var(--login-trails) no-repeat left top/80% auto;transform:rotate(180deg);pointer-events:none}
   .login-cover .cover-copy {display:none}
