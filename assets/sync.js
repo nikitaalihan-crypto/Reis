@@ -63,7 +63,7 @@ if(password){
     wrapper.append(password,toggle);
 }
 function showOpening(){
-    if(!document.body.matches('.login')||!password||document.querySelector('.alerts')||
+    if((!password&&!document.body.matches('.app'))||document.querySelector('.alerts')||
        matchMedia('(prefers-reduced-motion: reduce)').matches)return;
     try{
         if(sessionStorage.getItem('reis-opening'))return;
