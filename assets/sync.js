@@ -46,3 +46,37 @@ document.querySelectorAll('.theme-switch').forEach(button=>button.onclick=()=>{
     root.dataset.theme=root.dataset.theme==='light'?'dark':'light';
     try{localStorage.reisTheme=root.dataset.theme}catch{}
 });
+const password=document.querySelector('.login input[type=password]');
+if(password){
+    const wrapper=document.createElement('span');
+    wrapper.className='password-box';
+    password.replaceWith(wrapper);
+    const toggle=document.createElement('button');
+    toggle.type='button';
+    toggle.textContent='Показать';
+    toggle.setAttribute('aria-label','Показать пароль');
+    toggle.onclick=()=>{
+        password.type=password.type==='password'?'text':'password';
+        toggle.textContent=password.type==='password'?'Показать':'Скрыть';
+        toggle.setAttribute('aria-label',toggle.textContent+' пароль');
+    };
+    wrapper.append(password,toggle);
+}
+function showOpening(){
+    if(!document.body.matches('.login')||!password||document.querySelector('.alerts')||
+       matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    try{
+        if(sessionStorage.getItem('reis-opening'))return;
+        sessionStorage.setItem('reis-opening','1');
+    }catch{return}
+    const opening=document.createElement('div');
+    opening.className='opening';
+    opening.setAttribute('aria-hidden','true');
+    opening.innerHTML='<div><svg viewBox="0 0 84 84" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path pathLength="100" d="M12 71L68 15M23 15H68V60"/></svg><strong>Рейс<span>.</span></strong></div>';
+    const close=()=>{opening.remove();document.removeEventListener('keydown',close)};
+    opening.onclick=close;
+    document.addEventListener('keydown',close);
+    document.body.append(opening);
+    setTimeout(close,1750);
+}
+showOpening();

@@ -1103,3 +1103,42 @@ textarea {
   .login-content .demo .tiles button {min-height:48px}
   .stats {font-size:12px}
 }
+@media screen {
+  .opening {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;cursor:pointer;background:radial-gradient(ellipse at 42% 50%,#163439,#0d1822 64%);color:#aff0d2;animation:leaveIntro .34s 1.32s both}
+  .opening>div {display:flex;align-items:center;gap:.22em;font-size:clamp(54px,9vw,100px)}
+  .opening svg {width:1em;height:1em;animation:mark .72s cubic-bezier(.22,.7,.25,1) both}
+  .opening path {stroke-dasharray:100;animation:draw .62s ease-out both}
+  .opening strong {font-weight:650;letter-spacing:-.06em;line-height:1;color:#f5fbfa;animation:word .52s .41s both}
+  .opening span {color:#aff0d2}
+  @keyframes draw {from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+  @keyframes mark {from{transform:translateX(1.13em) scale(1.3)}45%{transform:translateX(1.13em)}to{transform:none}}
+  @keyframes word {from{opacity:0;transform:translateX(-.15em);filter:blur(7px)}to{opacity:1;transform:none;filter:none}}
+  @keyframes leaveIntro {to{opacity:0;visibility:hidden}}
+  .login-cover {background:linear-gradient(145deg,#172e3b,#11202b 70%);gap:30px}
+  .route-art {width:100%;color:#86c2bf}
+  .cover-copy p {max-width:33ch;font-size:16px;line-height:1.55}
+  .login-content h2 {letter-spacing:-.03em}
+  .password-box {position:relative;display:block;width:100%}
+  .password-box input {padding-right:92px}
+  .login-content .password-box button[type=button] {position:absolute;inset:0 0 0 auto;margin:0;padding:0 12px;width:auto;min-height:0;background:transparent;color:var(--green-ink);font-size:13px;border:0}
+  .demo>.tiles {margin-top:12px}
+  .demo .tiles button {min-height:60px}
+  a.tile {position:relative;color:var(--ink);border-top:1px solid var(--line);transition:border-color .15s,background .15s}
+  a.tile::after {content:'↗';position:absolute;top:11px;right:13px;font-size:16px;color:var(--sub)}
+  a.tile:hover,a.tile:focus-visible {border-color:var(--green-ink);text-decoration:none}
+  a.tile:nth-child(2) strong {color:var(--green-ink)}
+  .stats {flex-wrap:wrap;row-gap:6px}
+  .panel,.tile {box-shadow:0 2px 6px #0f233307}
+  .sidebar nav a.selected {font-weight:650}
+  .tr-actions a:hover {text-decoration:underline}
+}
+@media screen and (max-width:980px) {
+  .route-art {display:none}
+}
+@media screen and (max-width:620px) {
+  .login-cover {background:var(--nav)}
+  a.tile::after {top:auto;bottom:10px;right:12px}
+  .stats {gap:4px 8px}
+  .stats span {display:flex;flex-direction:column;gap:3px}
+  .stats strong {margin:0}
+}

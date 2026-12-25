@@ -8,7 +8,7 @@ import unittest
 from http.cookiejar import CookieJar
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 from app import (
@@ -273,6 +273,17 @@ class HTTP(unittest.TestCase):
         self.assertTrue(self.request("/logout", {"csrf": csrf})[2].endswith("/login"))
         self.assertTrue(self.request("/print?id=1")[2].endswith("/login"))
 
+    def test_quick_login_and_dashboard_links(self):
+        body = self.request("/login")[1]
+        self.assertNotIn(DEMO_PASSWORD, body)
+        code, home, _ = self.request("/login", {"csrf": self.token(body), "username": DEMO_USER, "quick": "1"})
+        self.assertEqual(code, 200)
+        self.assertIn("/trips?status=planned", home)
+        self.assertNotIn("вымышлены", home)
+        for query in ("Р-0001", "учеб-101", "москва"):
+            page = self.request("/trips?q=" + quote(query))[1]
+            self.assertIn("Р-0001", page)
+
     def test_trip_create_search_edit_print_delete(self):
         csrf = self.login()
         trip = example(csrf=csrf)
@@ -409,7 +420,7 @@ class HTTP(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("1 200 кг", sheet)
         self.assertIn("Маршрутный лист № Р-0001", sheet)
-        self.assertIn("Учебный образец", sheet)
+        self.assertIn("Не заменяет обязательные транспортные документы", sheet)
         self.assertIn("window.print()", sheet)
 
     def test_user_content_is_escaped_in_form_and_sheet(self):

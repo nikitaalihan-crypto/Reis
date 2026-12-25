@@ -112,6 +112,7 @@ def connect(path):
     """SQLite открывается отдельно для каждого HTTP-запроса."""
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
+    db.create_function("fold", 1, lambda value: (value or "").casefold())
     db.execute("PRAGMA foreign_keys=ON")
     try:
         with db:
@@ -454,7 +455,7 @@ def document(title, body):
     return (
         '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<script>try{{document.documentElement.dataset.theme=localStorage.reisTheme||"dark"}}catch{{}}</script><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><meta name="theme-color" content="#172738"><meta name="apple-mobile-web-app-capable" content="yes"><script defer src="/sync.js?v=2"></script><title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css?v=2"></head>{body}</html>'
+        f'<script>try{{document.documentElement.dataset.theme=localStorage.reisTheme||"dark"}}catch{{}}</script><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png"><meta name="theme-color" content="#172738"><meta name="apple-mobile-web-app-capable" content="yes"><script defer src="/sync.js?v=4"></script><title>{e(title)} · Рейс</title><link rel="stylesheet" href="/assets/style.css?v=4"></head>{body}</html>'
     )
 
 
@@ -481,13 +482,12 @@ def shell(title, main, token, active=""):
         title,
         f"""<body class="app"><aside class="sidebar">
       <a class="brand" href="/"><span>↗</span>Рейс<span class="brand-period">.</span></a>
-      <p class="side-label">Рабочая область</p><nav aria-label="Основная навигация">{nav}</nav>
-      <div class="side-bottom"><span class="dot"></span> Рейс · Перевозки
-        <p>Учебная практика · УП.02.01</p></div></aside>
+      <p class="side-label">Навигация</p><nav aria-label="Основная навигация">{nav}</nav>
+      </aside>
       <div class="workspace"><header class="top"><span><span class="dot"></span> {ROLES[role]}</span>
       <button type="button" class="theme-switch" aria-label="Сменить тему" title="Сменить тему">◐</button><form method="post" action="/logout">{csrf(token)}<span id="sync" role="status">Соединение…</span>
       <button class="outline small" type="submit">Выйти</button></form></header>
-      <main>{main}</main><footer>Рейс · 1.2 · Учебный проект. Демонстрационные данные вымышлены.</footer></div></body>""",
+      <main>{main}</main></div></body>""",
     )
 
 
@@ -496,16 +496,19 @@ def login(token, error="", name="", accounts=()):
         "Вход",
         f"""<body class="login"><main class="login-wrap">
       <section class="login-cover"><a class="brand" href="/"><span>↗</span>Рейс<span class="brand-period">.</span></a>
-      <div class="cover-copy"><div class="eyebrow">Рабочая область</div>
+      <div class="cover-copy">
       <h1>Управление<br>перевозками</h1>
-      <p>Планирование рейсов, транспорт и водители в одном месте.</p></div>
-      <div class="cover-foot">Учебная система <span>УП.02.01</span></div></section>
-      <section class="login-content"><div><button type="button" class="theme-switch" aria-label="Сменить тему" title="Сменить тему">◐</button><p class="eyebrow">Перевозки</p><h2>Вход в систему</h2>
-      <p>Введите логин и пароль.</p>{alerts([error] if error else [])}
+      <p>Принимайте заявки, назначайте водителей и следите за рейсами.</p></div>
+      <svg class="route-art" viewBox="0 0 460 154" fill="none" aria-hidden="true">
+      <g stroke="currentColor" opacity=".22" stroke-width="1.5"><path d="M0 72H116L170 18H350L440 108H460M92 154L152 94H340L434 0M0 130H62L192 0M312 154L456 10M212 0V154M252 0V154M40 0L172 132H308L440 0M0 36H460M34 0V154M392 0V154"/></g>
+      <path d="M36 112H106Q116 112 124 104L170 58Q178 50 188 50H260Q270 50 278 58L308 88Q316 96 326 96H348Q358 96 366 88L422 32" stroke="#9de4c8" stroke-linecap="round" stroke-width="4"/>
+      <circle cx="36" cy="112" r="7" stroke="#9de4c8" stroke-width="4" fill="#13232d"/><circle cx="422" cy="32" r="16" fill="#9de4c8" opacity=".2"/><circle cx="422" cy="32" r="7" fill="#9de4c8"/></svg></section>
+      <section class="login-content"><div><button type="button" class="theme-switch" aria-label="Сменить тему" title="Сменить тему">◐</button><h2>Вход в систему</h2>
+      {alerts([error] if error else [])}
       <form method="post" action="/login">{csrf(token)}
       {field("username", "Логин", name, extra='autocomplete="username" required')}
       {field("password", "Пароль", kind="password", extra='autocomplete="current-password" required')}
-      {button("Войти в систему")}</form>{demo_panel(token, accounts)}</div></section>
+      {button("Войти")}</form>{demo_panel(token, accounts)}</div></section>
       </main></body>""",
     )
 
@@ -540,24 +543,25 @@ def dashboard(db, token):
     stat = db.execute(STAT_SQL).fetchone()
     pending = db.execute(
         TRIP_SELECT
-        + " WHERE t.status IN ('planned','active') ORDER BY t.departure LIMIT 6"
+        + " WHERE t.status IN ('planned','active') ORDER BY t.status='active' DESC, t.departure LIMIT 6"
     ).fetchall()
     tiles = ""
-    for label, key, unit in [
-        ("Всего рейсов", "total", ""),
-        ("Сейчас в пути", "active", ""),
-        ("Завершено", "done", ""),
-        ("Средний пробег", "avg_km", "км"),
+    waiting = db.execute("SELECT COUNT(*) FROM requests WHERE trip_id IS NULL AND decision=''").fetchone()[0]
+    for label, value, target in [
+        ("Новые заявки", waiting, "/requests"),
+        ("В пути", stat["active"], "/trips?status=active"),
+        ("Запланировано", stat["total"] - stat["active"] - stat["done"], "/trips?status=planned"),
+        ("Выполнено", stat["done"], "/trips?status=done"),
     ]:
-        tiles += f'<article class="tile"><span>{label}</span><strong>{number(stat[key], unit)}</strong></article>'
+        tiles += f'<a class="tile" href="{target}"><span>{label}</span><strong>{value}</strong></a>'
     main = title_block(
         "Обзор",
         "Диспетчерская доска",
-        "Следите за перевозками и открывайте маршрутные листы.",
+        "Рейсы в работе и предстоящие отправления",
         '<a class="btn" href="/trips/new">Новый рейс</a>',
     )
-    main += f'<div class="tiles">{tiles}</div><div class="stats"><b>Расстояние</b> <span>Минимум <strong>{number(stat["min_km"], "км")}</strong></span> <span>Максимум <strong>{number(stat["max_km"], "км")}</strong></span></div>'
-    main += f'<section class="panel"><div class="panel-head"><h2>Активные маршруты</h2><a href="/trips">Все рейсы</a></div>{trips_table(pending)}</section>'
+    main += f'<div class="tiles">{tiles}</div><div class="stats"><b>Длина маршрута</b><span>В среднем <strong>{number(stat["avg_km"], "км")}</strong></span> <span>Минимум <strong>{number(stat["min_km"], "км")}</strong></span> <span>Максимум <strong>{number(stat["max_km"], "км")}</strong></span></div>'
+    main += f'<section class="panel"><div class="panel-head"><h2>В пути и по плану</h2><a href="/trips">Все рейсы</a></div>{trips_table(pending)}</section>'
     return shell("Диспетчерская доска", main, token, "home")
 
 
@@ -570,9 +574,11 @@ def trip_list(db, query, token):
         args.append(status)
     if q:
         where.append(
-            "(t.origin LIKE ? OR t.destination LIKE ? OR c.name LIKE ? OR d.name LIKE ?)"
+            "(instr(fold(t.origin), ?) OR instr(fold(t.destination), ?) OR instr(fold(c.name), ?) "
+            "OR instr(fold(d.name), ?) OR instr(fold(v.plate), ?) OR instr(fold(v.model), ?) "
+            "OR printf('Р-%04d',t.id)=? OR CAST(t.id AS TEXT)=?)"
         )
-        args.extend([f"%{q}%"] * 4)
+        args.extend([q.casefold()] * 6 + [q.upper().replace("P-", "Р-"), q])
     rows = db.execute(
         TRIP_SELECT
         + (" WHERE " + " AND ".join(where) if where else "")
@@ -582,11 +588,11 @@ def trip_list(db, query, token):
     main = title_block(
         "Перевозки",
         "Рейсы",
-        "Просмотр, поиск и управление всеми перевозками.",
+        "Поиск по номеру рейса, маршруту, машине или водителю",
         '<a class="btn" href="/trips/new">Новый рейс</a>',
     )
     main += f"""<section class="panel">{notice(query.get("m", ""))}<form method="get" action="/trips" class="filters">
-        {field("q", "Поиск", q, kind="search", extra='placeholder="Город, клиент или водитель"')}
+        {field("q", "Поиск", q, kind="search", extra='placeholder="Р-0001, город, клиент, номер машины"')}
         {select("status", "Статус", STATUS.items(), status, "Все статусы")}{button("Найти")}
         <a class="btn outline" href="/trips">Сбросить</a></form>{trips_table(rows)}</section>"""
     return shell("Рейсы", main, token, "trips")
@@ -737,7 +743,7 @@ def print_sheet(trip):
       <h1>Маршрутный лист № Р-{t["id"]:04d}</h1><p>Внутренний документ перевозчика</p>
       <div class="sheet-route">{e(t["origin"])} <span>→</span> {e(t["destination"])}</div>
       <dl>{pairs}</dl><div class="signature">Диспетчер _____________________ <span>Водитель _____________________</span></div>
-      <div class="sheet-note">Учебный образец. Не заменяет обязательные транспортные документы.</div>
+      <div class="sheet-note">Для внутреннего учёта. Не заменяет обязательные транспортные документы.</div>
       </main></body>""",
     )
 
@@ -776,10 +782,12 @@ def demo_panel(token, accounts):
         name = user["username"]
         if name in ROLES and user["role"] == name:
             tiles += f"""<form method="post" action="/login">{csrf(token)}
-            <input type="hidden" name="password" value="{DEMO_PASSWORD}">
+            <input type="hidden" name="quick" value="1">
             <button name="username" value="{name}"><span>{ROLES[name]}<small>{name}</small></span>↗</button></form>"""
-    return f"""<div class="demo"><strong>Демо 1.2 · вход в один клик</strong>
-    <p>Общий пароль <code>{DEMO_PASSWORD}</code></p><div class="tiles">{tiles}</div></div>"""
+    if not tiles:
+        return ""
+    return f"""<div class="demo"><strong>Быстрый вход</strong>
+    <div class="tiles">{tiles}</div></div>"""
 
 
 def log_event(db, actor, action):
@@ -808,7 +816,7 @@ def administration(db, token):
 
 def requests_page(db, token, client=None, errors=(), data=None):
     data = data or {}
-    main = title_block("Заявки", "Заявки на перевозку", "До начала поездки заявку можно отменить.")
+    main = title_block("Заявки", "Заявки на перевозку", "До начала поездки заявку можно отменить." if client else "Сначала показаны заявки, ожидающие решения.")
     if client:
         fields = "".join(field(k, label, data.get(k, ""), kind, "required maxlength=100")
                          for k, label, kind in [("origin","Откуда","text"), ("destination","Куда","text"),
@@ -816,7 +824,7 @@ def requests_page(db, token, client=None, errors=(), data=None):
         main += f"""<section class="panel form-panel">{alerts(errors)}<form method="post" action="/request">
         {csrf(token)}<div class="form-grid">{fields}</div>{button('Отправить заявку')}</form></section>"""
     rows = db.execute("""SELECT r.*, c.name, t.status FROM requests r JOIN clients c ON c.id=r.client_id LEFT JOIN trips t ON t.id=r.trip_id
-                         WHERE (? IS NULL OR r.client_id=?) ORDER BY r.id DESC""", (client, client)).fetchall()
+                         WHERE (? IS NULL OR r.client_id=?) ORDER BY (r.trip_id IS NULL AND r.decision='') DESC, r.id DESC""", (client, client)).fetchall()
     if not rows:
         main += '<div class="panel empty">Заявок пока нет</div>'
     for r in rows:
@@ -1225,6 +1233,9 @@ class Handler(BaseHTTPRequestHandler):
                 "SELECT * FROM users WHERE username=?", (username,)
             ).fetchone()
         password = data.get("password", "")
+        if (self.server.demo and data.get("quick") == "1" and row
+                and username in ROLES and row["role"] == username):
+            password = DEMO_PASSWORD
         if (
             not row or not row["enabled"]
             or len(password) > 256
