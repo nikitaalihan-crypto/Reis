@@ -1104,7 +1104,7 @@ textarea {
   .stats {font-size:12px}
 }
 @media screen {
-  .opening {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;cursor:pointer;background:#1c252c;color:#a7dbc8;contain:strict;will-change:opacity;animation:leaveIntro .38s 2.22s both}
+  .opening {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;cursor:pointer;background:#1c252c;color:#a7dbc8;contain:strict;will-change:opacity;animation:leaveIntro .38s 1.887s both}
   .opening>div {display:flex;align-items:center;gap:.22em;font-size:clamp(54px,9vw,100px)}
   .opening>div svg,.opening strong {will-change:transform,opacity}
   .opening>div svg {width:1em;height:1em;animation:mark .76s cubic-bezier(.25,.68,.26,1) both}
