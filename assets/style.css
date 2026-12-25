@@ -1104,7 +1104,7 @@ textarea {
   .stats {font-size:12px}
 }
 @media screen {
-  .opening {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;cursor:pointer;background:#1c252c;color:#a7dbc8;contain:strict;will-change:opacity;animation:leaveIntro .32s 1.32s both}
+  .opening {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;cursor:pointer;background:#1c252c;color:#a7dbc8;contain:strict;will-change:opacity;animation:leaveIntro .38s 2.22s both}
   .opening>div {display:flex;align-items:center;gap:.22em;font-size:clamp(54px,9vw,100px)}
   .opening>div svg,.opening strong {will-change:transform,opacity}
   .opening>div svg {width:1em;height:1em;animation:mark .76s cubic-bezier(.25,.68,.26,1) both}
@@ -1115,12 +1115,12 @@ textarea {
   .runners path {stroke-width:2.4;animation-name:routeRun;animation-iteration-count:infinite;animation-timing-function:linear}
   .runners path:nth-child(2) {stroke-width:1.75;opacity:.65}
   .runners path:nth-child(3) {stroke-width:1.65;opacity:.55}
-  .north .runners path:nth-child(1) {stroke-dasharray:18 112;animation-duration:1.92s;animation-delay:-.21s}
-  .north .runners path:nth-child(2) {stroke-dasharray:11 119;animation-duration:1.31s;animation-delay:-.89s;animation-direction:reverse}
-  .north .runners path:nth-child(3) {stroke-dasharray:23 107;animation-duration:2.56s;animation-delay:-1.19s}
-  .south .runners path:nth-child(1) {stroke-dasharray:16 114;animation-duration:2.19s;animation-delay:-1.43s;animation-direction:reverse}
-  .south .runners path:nth-child(2) {stroke-dasharray:9 121;animation-duration:1.63s;animation-delay:-.52s}
-  .south .runners path:nth-child(3) {stroke-dasharray:21 109;animation-duration:2.83s;animation-delay:-.46s;animation-direction:reverse}
+  .north .runners path:nth-child(1) {stroke-dasharray:18 112;animation-duration:2.88s;animation-delay:-0.315s}
+  .north .runners path:nth-child(2) {stroke-dasharray:11 119;animation-duration:1.965s;animation-delay:-1.335s;animation-direction:reverse}
+  .north .runners path:nth-child(3) {stroke-dasharray:23 107;animation-duration:3.84s;animation-delay:-1.785s}
+  .south .runners path:nth-child(1) {stroke-dasharray:16 114;animation-duration:3.285s;animation-delay:-2.145s;animation-direction:reverse}
+  .south .runners path:nth-child(2) {stroke-dasharray:9 121;animation-duration:2.445s;animation-delay:-0.78s}
+  .south .runners path:nth-child(3) {stroke-dasharray:21 109;animation-duration:4.245s;animation-delay:-0.69s;animation-direction:reverse}
   @keyframes routeRun {from{stroke-dashoffset:24}to{stroke-dashoffset:-106}}
   @media (max-aspect-ratio:3/4) {.opening .route-lines {width:75vw}}
   .opening span {color:#a7dbc8}

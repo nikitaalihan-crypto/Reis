@@ -128,6 +128,9 @@ function showOpening(){
     document.addEventListener('keydown',close);
     window.addEventListener('pagehide',close,{once:true});
     document.body.append(opening);
-    setTimeout(close,1750);
+    opening.addEventListener('animationend',event=>{
+        if(event.target===opening && event.animationName==='leaveIntro')close();
+    });
+    setTimeout(close,2900);
 }
 showOpening();
