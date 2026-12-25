@@ -5,6 +5,34 @@ if(join) {
     history.replaceState(null,'',location.pathname);
     if(pairing){pairing.elements.key.value=join[1];pairing.submit()}
 }
+// The site uses no-referrer. Mark only the next in-app navigation.
+const navKey='reis-internal-navigation';
+function markNavigation(){
+    try{sessionStorage.setItem(navKey,String(Date.now()))}catch{}
+}
+function internalNavigation(){
+    const type=performance.getEntriesByType('navigation')[0]?.type;
+    let marked=0;
+    try{
+        marked=Number(sessionStorage.getItem(navKey));
+        sessionStorage.removeItem(navKey);
+    }catch{}
+    return type==='back_forward'||(type!=='reload'&&Date.now()-marked<15000);
+}
+const internal=internalNavigation();
+window.addEventListener('click',event=>{
+    const a=event.target.closest('a[href]');
+    if(!a||event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||
+       event.shiftKey||event.altKey||a.target||a.download||a.origin!==location.origin)return;
+    if(a.pathname!==location.pathname||a.search!==location.search||!a.hash)markNavigation();
+});
+window.addEventListener('submit',event=>{
+    if(!event.defaultPrevented&&!event.target.target)markNavigation();
+});
+function refreshPage(url){
+    markNavigation();
+    location.replace(url);
+}
 const state = document.querySelector('#sync');
 if(state){
     let dirty = false, running = false, leaving = false;
@@ -22,13 +50,13 @@ if(state){
             if(!res.ok)throw Error();
             const doc=new DOMParser().parseFromString(await res.text(),'text/html');
             if(!doc.querySelector('#sync')){
-                if(doc.querySelector('form[action="/login"],form[action="/pair"]'))location.replace('/');
+                if(doc.querySelector('form[action="/login"],form[action="/pair"]'))refreshPage('/');
                 else throw Error();
                 return;
             }
             const changed=safe&&doc.querySelector('main').innerHTML!==original;
             if(changed&&!document.querySelector("details[open]")&&!dirty&&!leaving&&!document.activeElement?.matches('input,textarea,select')){
-                location.replace(location.href);return;
+                refreshPage(location.href);return;
             }
             state.textContent=changed?'Есть изменения':'На связи';
             state.dataset.live='yes';
@@ -65,10 +93,16 @@ if(password){
 function showOpening(){
     if((!password&&!document.body.matches('.app'))||document.querySelector('.alerts')||
        matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-    try{
-        if(sessionStorage.getItem('reis-opening'))return;
-        sessionStorage.setItem('reis-opening','1');
-    }catch{return}
+    if(internal)return;
+    if(document.hidden){
+        const onVisible=()=>{
+            if(document.hidden)return;
+            document.removeEventListener('visibilitychange',onVisible);
+            showOpening();
+        };
+        document.addEventListener('visibilitychange',onVisible);
+        return;
+    }
     const opening=document.createElement('div');
     opening.className='opening';
     opening.setAttribute('aria-hidden','true');
@@ -76,6 +110,7 @@ function showOpening(){
     const close=()=>{opening.remove();document.removeEventListener('keydown',close)};
     opening.onclick=close;
     document.addEventListener('keydown',close);
+    window.addEventListener('pagehide',close,{once:true});
     document.body.append(opening);
     setTimeout(close,1750);
 }
